@@ -21,7 +21,7 @@ const scan = scanner.enhance(page, 'magic');                     // 'none' | 'gr
 Mỗi bản phát hành trên [GitHub Releases](https://github.com/kmbigdragon/bigdragon-docscan/releases) có sẵn tarball npm:
 
 ```bash
-npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v0.1.0/docscan-0.1.0.tgz
+npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v1.0.1/docscan-1.0.1.tgz
 ```
 
 Tuỳ chọn: **docscan-ml** (≈ 0.5 MB wasm, brotli) là model phân đoạn trang cho ảnh khó: bàn bừa bộn, viền trang
@@ -29,7 +29,7 @@ bị che, giấy trắng trên nền sáng. Nó chỉ chạy khi bộ phát hi�
 bằng `import()`. Tarball của nó nằm trong cùng bản phát hành, cùng số phiên bản với docscan:
 
 ```bash
-npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/vX.Y.Z/docscan-ml-X.Y.Z.tgz
+npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v1.0.1/docscan-ml-1.0.1.tgz
 ```
 
 ```js

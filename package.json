@@ -1,6 +1,6 @@
 {
   "name": "docscan",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "description": "Document & card scanner (auto-detect, crop, perspective correction, scan filters): C++/OpenCV compiled to WebAssembly for browsers and Node.js",
   "type": "module",
   "exports": {

@@ -1,6 +1,6 @@
 {
   "name": "docscan-ml",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "description": "Page segmentation model for docscan: finds documents in cluttered, low-contrast or occluded photos (ncnn compiled to WebAssembly, ~0.2 M parameters)",
   "type": "module",
   "exports": {
