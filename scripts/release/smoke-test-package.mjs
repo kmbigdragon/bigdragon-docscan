@@ -22,7 +22,8 @@ try {
   writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'smoke', private: true, type: 'module' }));
   // npm is npm.cmd on Windows, which Node only spawns through a shell: pass one quoted command line.
   const sources = tarballs.map((file) => `"${/^https?:\/\//.test(file) ? file : resolve(file)}"`);
-  const install = spawnSync(`npm install --no-audit --no-fund ${sources.join(' ')}`, {
+  // --allow-remote=all: npm >= 12 refuses tarball URLs by default (checking a published release).
+  const install = spawnSync(`npm install --no-audit --no-fund --allow-remote=all ${sources.join(' ')}`, {
     cwd: project,
     stdio: 'inherit',
     shell: true,

@@ -2,6 +2,7 @@
 # then publishes a GitHub Release with the installable tarballs and their SHA-256 checksums:
 #   npm install https://github.com/<owner>/<repo>/releases/download/vX.Y.Z/docscan-X.Y.Z.tgz
 #   npm install https://github.com/<owner>/<repo>/releases/download/vX.Y.Z/docscan-ml-X.Y.Z.tgz  (optional)
+# (npm >= 12 needs `allow-remote=root` in the project's .npmrc to install from a URL.)
 # Tags with a suffix (v0.3.0-rc.1) become pre-releases. See docs/RELEASING.md.
 name: Release
 
@@ -70,7 +71,7 @@ jobs:
           else
             base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
             # shellcheck disable=SC2016 # the backticks are a literal Markdown code fence
-            printf '## Cài đặt\n\n```bash\nnpm install %s/%s\n# tuỳ chọn: model phân đoạn trang cho ảnh khó\nnpm install %s/%s\n```\n' \
+            printf '## Cài đặt\n\n```bash\necho "allow-remote=root" >> .npmrc   # chỉ với npm >= 12\nnpm install %s/%s\n# tuỳ chọn: model phân đoạn trang cho ảnh khó\nnpm install %s/%s\n```\n' \
               "$base" "${tarballs[0]}" "$base" "${tarballs[1]}" > ../notes.md
           fi
 
