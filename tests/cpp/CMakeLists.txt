@@ -20,5 +20,11 @@ if(TARGET docscan_eval)
     target_link_libraries(docscan_tests PRIVATE docscan_eval)
 endif()
 
+if(TARGET docscan_cascade)
+    target_sources(docscan_tests PRIVATE test_segmenter.cpp)
+    target_link_libraries(docscan_tests PRIVATE docscan::cascade)
+    target_compile_definitions(docscan_tests PRIVATE DOCSCAN_MODEL_DIR="${PROJECT_SOURCE_DIR}/models/pageseg")
+endif()
+
 include(GoogleTest)
 gtest_discover_tests(docscan_tests DISCOVERY_MODE PRE_TEST)

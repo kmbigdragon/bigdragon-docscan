@@ -117,3 +117,117 @@ test('invalid input throws a JS Error with a clear message', () => {
   assert.throws(() => scanner.enhance(photo, 'sepia'), /unknown enhance mode/);
   assert.throws(() => scanner.detect(photo, { workingSize: 'big' }), /workingSize/);
 });
+
+// ---- page masks and the segmenter cascade (docscan-ml) -------------------------------------------
+
+/** What a segmentation model returns: a coarse map of the whole photo, 255 inside `corners`. */
+function renderPageMask(imageWidth, imageHeight, corners, size = 64) {
+  const scaled = corners.map(({ x, y }) => ({ x: (x * size) / imageWidth, y: (y * size) / imageHeight }));
+  const data = new Uint8Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (isInside(scaled, x + 0.5, y + 0.5)) data[y * size + x] = 255;
+    }
+  }
+  return { width: size, height: size, data };
+}
+
+/** A segmenter stand-in that records its calls. */
+function fakeSegmenter(mask) {
+  const segmenter = {
+    calls: 0,
+    segment(image) {
+      segmenter.calls++;
+      assert.ok(image.width > 0 && image.data.length === image.width * image.height * 4, 'gets the RGBA photo');
+      return mask;
+    },
+  };
+  return segmenter;
+}
+
+/** Light page and a larger, high-contrast dark object: edges alone pick the object. */
+function clutteredPhoto() {
+  const width = 640;
+  const height = 480;
+  const target = [
+    { x: 380, y: 130 },
+    { x: 580, y: 140 },
+    { x: 570, y: 410 },
+    { x: 370, y: 400 },
+  ];
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let value = 190;
+      if (x >= 30 && x < 330 && y >= 60 && y < 420) value = 30;
+      else if (isInside(target, x, y)) value = 215;
+      data.set([value, value, value, 255], (y * width + x) * 4);
+    }
+  }
+  return { photo: { width, height, data }, target };
+}
+
+test('detect reports whether a page mask was used', () => {
+  assert.equal(scanner.detect(photo).usedPageMask, false);
+  assert.equal(scanner.pageMaskThreshold, 0.7);
+});
+
+test('a page mask picks the page over a stronger outline', () => {
+  const { photo: cluttered, target } = clutteredPhoto();
+  const classical = scanner.detect(cluttered);
+  assert.ok(Math.abs(classical.corners[0].x - target[0].x) > 50, 'the scene must fool edges alone');
+
+  const result = scanner.detect(cluttered, { pageMask: renderPageMask(640, 480, target) });
+  assert.equal(result.found, true);
+  assert.equal(result.usedPageMask, true);
+  assertCornersNear(result.corners, target, 4);
+});
+
+test('the segmenter only runs when the classical result is uncertain', () => {
+  const confident = fakeSegmenter(renderPageMask(800, 600, page));
+  const result = scanner.detect(photo, { segmenter: confident });
+  assert.equal(confident.calls, 0, 'a clean photo needs no model');
+  assert.equal(result.usedPageMask, false);
+
+  const forced = fakeSegmenter(renderPageMask(800, 600, page));
+  const always = scanner.detect(photo, { segmenter: forced, segmenterThreshold: 2 });
+  assert.equal(forced.calls, 1);
+  assert.equal(always.usedPageMask, true);
+  assertCornersNear(always.corners, page, 4);
+
+  const { photo: cluttered, target } = clutteredPhoto();
+  const unsure = fakeSegmenter(renderPageMask(640, 480, target));
+  const fixed = scanner.detect(cluttered, { segmenter: unsure, segmenterThreshold: 0.99 });
+  assert.equal(unsure.calls, 1);
+  assertCornersNear(fixed.corners, target, 4);
+});
+
+test('scan with a segmenter detects once, then warps that detection', () => {
+  const segmenter = fakeSegmenter(renderPageMask(800, 600, page));
+  const { detection, image } = scanner.scan(photo, {
+    detect: { segmenter, segmenterThreshold: 2 },
+    warp: { maxOutputSize: 300 },
+  });
+  assert.equal(segmenter.calls, 1);
+  assert.equal(detection.usedPageMask, true);
+  assert.equal(Math.max(image.width, image.height), 300);
+});
+
+test('scan uses a given detection (corners adjusted by the user)', () => {
+  const corners = [
+    { x: 10, y: 10 },
+    { x: 209, y: 10 },
+    { x: 209, y: 109 },
+    { x: 10, y: 109 },
+  ];
+  const { detection, image } = scanner.scan(photo, { detection: { found: true, corners } });
+  assert.deepEqual(detection.corners, corners);
+  assert.equal(image.width, 200);
+  assert.equal(image.height, 100);
+  assert.equal(scanner.scan(photo, { detection: { found: false, corners } }).image.width, photo.width);
+});
+
+test('invalid page masks throw', () => {
+  assert.throws(() => scanner.detect(photo, { pageMask: { width: 8, height: 8, data: new Uint8Array(3) } }), /pageMask/);
+  assert.throws(() => scanner.detect(photo, { pageMask: 'mask' }), /pageMask/);
+});

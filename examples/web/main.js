@@ -6,6 +6,7 @@ import { createDocScanner } from '../../dist/index.js';
 const $ = (id) => document.getElementById(id);
 const fileInput = $('file');
 const modeSelect = $('mode');
+const modelSelect = $('model');
 const downloadButton = $('download');
 const status = $('status');
 const source = $('source');
@@ -19,6 +20,7 @@ const scanner = await createDocScanner();
 status.textContent = `docscan ${scanner.version} sẵn sàng: chọn một ảnh chụp tài liệu hoặc thẻ.`;
 
 let photo = null; // ImageData of the loaded photo
+let segmenter = null; // docscan-ml, loaded the first time it is enabled
 let corners = null; // current quad, edited by dragging
 let dragged = -1; // index of the corner being dragged
 
@@ -32,19 +34,45 @@ fileInput.addEventListener('change', async () => {
   source.height = Math.round(bitmap.height * scale);
   sourceContext.drawImage(bitmap, 0, 0, source.width, source.height);
   photo = sourceContext.getImageData(0, 0, source.width, source.height);
-
-  const started = performance.now();
-  const detection = scanner.detect(photo);
-  const elapsed = performance.now() - started;
-  corners = detection.corners;
-  status.textContent =
-    `${detection.found ? 'Đã tìm thấy' : 'Không tìm thấy'} tài liệu ` +
-    `(độ tin cậy ${detection.confidence.toFixed(2)}, ${elapsed.toFixed(0)} ms). Kéo các góc để chỉnh.`;
-  drawOverlay();
-  render();
+  await detect();
 });
 
 modeSelect.addEventListener('change', render);
+modelSelect.addEventListener('change', () => photo && detect());
+
+/** The optional page segmenter: a separate package, imported only when the user turns it on. */
+async function loadSegmenter() {
+  if (!segmenter) {
+    status.textContent = 'Đang tải docscan-ml…';
+    const { createPageSegmenter } = await import('../../packages/docscan-ml/dist/index.js');
+    segmenter = await createPageSegmenter();
+  }
+  return segmenter;
+}
+
+async function detect() {
+  const options = {};
+  if (modelSelect.value !== 'off') {
+    try {
+      options.segmenter = await loadSegmenter();
+      if (modelSelect.value === 'always') options.segmenterThreshold = 2;
+    } catch (error) {
+      modelSelect.value = 'off';
+      console.error(error);
+      alert('Không tải được docscan-ml: chạy `npm run ncnn:wasm` rồi `npm run build:ml` trước.');
+    }
+  }
+  const started = performance.now();
+  const detection = scanner.detect(photo, options);
+  const elapsed = performance.now() - started;
+  corners = detection.corners;
+  const model = options.segmenter ? `, docscan-ml ${detection.usedPageMask ? 'đã chạy' : 'không cần chạy'}` : '';
+  status.textContent =
+    `${detection.found ? 'Đã tìm thấy' : 'Không tìm thấy'} tài liệu ` +
+    `(độ tin cậy ${detection.confidence.toFixed(2)}, ${elapsed.toFixed(0)} ms${model}). Kéo các góc để chỉnh.`;
+  drawOverlay();
+  render();
+}
 
 downloadButton.addEventListener('click', () => {
   result.toBlob(

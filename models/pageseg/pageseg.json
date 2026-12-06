@@ -1,0 +1,40 @@
+{
+  "name": "pageseg",
+  "architecture": "PageSegNet (MobileNetV3-Small stride-16 backbone + LR-ASPP-style decoder), ml/docscan_ml/model.py",
+  "parameters": 202457,
+  "inputSize": 256,
+  "input": "in0: 3 x S x S float, RGB 0..255, the whole photo squeezed with area averaging",
+  "output": "out0: 1 x S x S float, page probability",
+  "exported": "2026-12-06",
+  "trainingSteps": 12000,
+  "validation": {
+    "synthetic": {
+      "iou": 0.9396645426750183,
+      "iou90": 0.880859375,
+      "iou95": 0.7265625
+    },
+    "real": {
+      "iou": 0.92396479845047,
+      "iou90": 0.8884462118148804,
+      "iou95": 0.8286852836608887
+    }
+  },
+  "trainingArgs": {
+    "backgrounds": "data/backgrounds/coco-val2017",
+    "pages": null,
+    "synth_weight": 1.0,
+    "real": [],
+    "val": "data/smartdoc15-ch1/manifest.csv",
+    "val_split": "dev",
+    "init": null,
+    "steps": 20000,
+    "batch": 64,
+    "lr": 0.002
+  },
+  "ncnnMaxAbsDiff": 0.005345,
+  "sha256": {
+    "pageseg.ncnn.param": "42a7c650cfa03922e59c2787810b65c4b796d3beb85386da5c443c0355081761",
+    "pageseg.ncnn.bin": "30a64b09e1a01ba982cda01619637290d982d35041aef64efd5698566c8960bb"
+  },
+  "notes": "Synthetic data only (COCO val2017 backgrounds + procedural documents); checkpoint chosen by mask IoU on SmartDoc 2015 dev (stride 10)."
+}

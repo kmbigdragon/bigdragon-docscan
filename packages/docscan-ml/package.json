@@ -1,0 +1,35 @@
+{
+  "name": "docscan-ml",
+  "version": "0.1.0",
+  "description": "Page segmentation model for docscan: finds documents in cluttered, low-contrast or occluded photos (ncnn compiled to WebAssembly, ~0.2 M parameters)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./docscan-ml.wasm": "./dist/wasm/docscan-ml.wasm"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/release/check-dist.mjs docscan-ml"
+  },
+  "keywords": [
+    "document-scanner",
+    "segmentation",
+    "ncnn",
+    "webassembly"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kmbigdragon/bigdragon-docscan.git",
+    "directory": "packages/docscan-ml"
+  }
+}

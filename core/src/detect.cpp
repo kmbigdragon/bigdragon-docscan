@@ -16,8 +16,13 @@
 //   3. for the largest contours of each map: convex hull -> 4-vertex polygon -> line-fit refinement
 //   4. keep quads that are big, roughly rectangular and lie on real edges; return the best one
 //
+// With a page mask from the segmentation model (DetectOptions::pageMask, docscan-ml):
+//   5. fit a quad to the mask's largest region and snap each side to nearby image edges
+//      (the model says *where* the page is, the edges say *exactly* where its sides are)
+//   6. rank every candidate by its overlap with the mask instead of its size
+//
 // Extension points (see README "Roadmap"): sub-pixel refinement at full resolution, Hough-line
-// based detection for partly hidden corners, a learned detector (e.g. ONNX via cv::dnn).
+// based detection for partly hidden corners.
 
 namespace docscan
 {
@@ -27,6 +32,12 @@ namespace
 constexpr size_t kMaxContoursPerMap = 5; // only the largest contours can be the document
 constexpr double kMaxCornerCosine = 0.6; // reject quads with angles outside ~53..127 degrees
 constexpr double kMinEdgeSupport = 0.5;  // share of the outline that must lie on edge pixels
+constexpr double kSnapRadius = 0.02;     // how far (x longest side) mask sides look for image edges
+// Scores with a page mask run higher than without one: a quad that is only partly right still
+// overlaps the mask well. Subtracting this puts them on the classical scale, so a confidence above
+// kPageMaskThreshold means "probably right" with or without the mask. Fitted on the SmartDoc dev
+// split (AUROC of the cascade's confidence 0.80 -> 0.99); on the test split 0.74 -> 0.97.
+constexpr double kMaskScoreOffset = 0.15;
 
 using Contour = std::vector<cv::Point>;
 
@@ -34,12 +45,23 @@ struct EdgeMaps
 {
     std::vector<cv::Mat> sources; // binary maps whose contours are document candidates
     cv::Mat evidence;             // edge pixels used to verify the sides of a candidate
+    cv::Mat thin;                 // 1-pixel weak edges, for snapping mask quads onto edges
 };
 
 struct Candidate
 {
     Quad quad;
+    double support = 0.0; // share of the outline on edge pixels
+    double cosine = 0.0;  // maxCornerCosine: 0 for a rectangle
+    double area = 0.0;    // in working-size pixels
     double score = 0.0;
+};
+
+// The page mask at the working size.
+struct MaskEvidence
+{
+    cv::Mat binary; // 255 = page
+    double area = 0.0;
 };
 
 // Closing (dilate, then erode) wipes out dark text and thin texture, so the paper becomes a flat
@@ -89,12 +111,14 @@ EdgeMaps buildEdgeMaps(const cv::Mat& image)
         weak |= edges;
     }
 
+    EdgeMaps maps;
+    maps.thin = weak.clone();
+
     // Thicken the edges so small gaps do not split the outline into several contours.
     const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, {3, 3});
     cv::dilate(strong, strong, kernel);
     cv::dilate(weak, weak, kernel);
 
-    EdgeMaps maps;
     cv::dilate(weak, maps.evidence, kernel);
     maps.sources = {strong, weak, mask};
     return maps;
@@ -136,16 +160,40 @@ std::optional<cv::Point2f> intersectLines(const cv::Vec4f& a, const cv::Vec4f& b
     return originA + directionA * t;
 }
 
-// Re-estimates the corners by fitting a line to the contour points along each side and
-// intersecting neighbouring sides. This recovers the sharp corners of cards with rounded corners
-// and averages out pixel noise. Returns `quad` unchanged when the fit is not reliable.
-Quad refineByLineFit(const Quad& quad, const Contour& contour)
+double perimeterOf(const Quad& quad)
 {
     double perimeter = 0.0;
     for (size_t i = 0; i < 4; ++i)
     {
         perimeter += cv::norm(quad[(i + 1) % 4] - quad[i]);
     }
+    return perimeter;
+}
+
+// Corners from 4 side lines (side i goes from corner i to corner i+1). Fails when two neighbouring
+// sides are parallel or a corner moves more than `maxShift` from `quad`.
+std::optional<Quad> cornersFromLines(const std::array<cv::Vec4f, 4>& lines, const Quad& quad, double maxShift)
+{
+    Quad corners;
+    for (int corner = 0; corner < 4; ++corner)
+    {
+        // Corner i joins side i-1 (coming from corner i-1) and side i (going to corner i+1).
+        const std::optional<cv::Point2f> point = intersectLines(lines[(corner + 3) % 4], lines[corner]);
+        if (!point || cv::norm(*point - quad[corner]) > maxShift)
+        {
+            return std::nullopt;
+        }
+        corners[corner] = *point;
+    }
+    return corners;
+}
+
+// Re-estimates the corners by fitting a line to the contour points along each side and
+// intersecting neighbouring sides. This recovers the sharp corners of cards with rounded corners
+// and averages out pixel noise. Returns `quad` unchanged when the fit is not reliable.
+Quad refineByLineFit(const Quad& quad, const Contour& contour)
+{
+    const double perimeter = perimeterOf(quad);
     const double maxDistance = std::max(2.0, 0.01 * perimeter);
     constexpr double kCornerMargin = 0.1; // skip the (possibly rounded) ends of each side
 
@@ -191,19 +239,80 @@ Quad refineByLineFit(const Quad& quad, const Contour& contour)
         }
         cv::fitLine(sidePoints[side], lines[side], cv::DIST_HUBER, 0, 0.01, 0.01);
     }
+    return cornersFromLines(lines, quad, 0.05 * perimeter).value_or(quad);
+}
 
-    Quad refined;
-    for (int corner = 0; corner < 4; ++corner)
+// Moves each side of `quad` onto the image edges next to it. Points sampled along a side look for
+// the nearest edge pixel along the side's normal, within `radius`; a line fitted through the hits
+// replaces the side. A side with too few hits (occluded, no contrast) keeps its position: there
+// the mask's estimate is the best we have.
+Quad snapToEdges(const Quad& quad, const cv::Mat& edges, double radius)
+{
+    constexpr double kCornerMargin = 0.12;
+    constexpr double kMinHitShare = 0.4;
+    const int reach = std::max(1, cvRound(radius));
+
+    std::array<cv::Vec4f, 4> lines;
+    bool moved = false;
+    for (int side = 0; side < 4; ++side)
     {
-        // Corner i joins side i-1 (coming from corner i-1) and side i (going to corner i+1).
-        const std::optional<cv::Point2f> point = intersectLines(lines[(corner + 3) % 4], lines[corner]);
-        if (!point || cv::norm(*point - quad[corner]) > 0.05 * perimeter)
+        const cv::Point2f start = quad[side];
+        const cv::Point2f along = quad[(side + 1) % 4] - start;
+        const float length = static_cast<float>(cv::norm(along));
+        if (length < 8.f)
         {
             return quad;
         }
-        refined[corner] = *point;
+        const cv::Point2f direction = along / length;
+        const cv::Point2f normal(-direction.y, direction.x);
+
+        const int samples = std::max(8, cvRound(length / 2.f));
+        std::vector<cv::Point2f> hits;
+        for (int k = 0; k < samples; ++k)
+        {
+            const float t = static_cast<float>(kCornerMargin + (1.0 - 2.0 * kCornerMargin) * k / (samples - 1));
+            const cv::Point2f point = start + along * t;
+            for (int offset = 0; offset <= reach; ++offset)
+            {
+                bool found = false;
+                for (const int sign : {1, -1})
+                {
+                    const cv::Point2f probe = point + normal * static_cast<float>(sign * offset);
+                    const int x = cvRound(probe.x);
+                    const int y = cvRound(probe.y);
+                    if (x >= 0 && y >= 0 && x < edges.cols && y < edges.rows && edges.at<uchar>(y, x) != 0)
+                    {
+                        hits.push_back(probe);
+                        found = true;
+                        break;
+                    }
+                    if (offset == 0)
+                    {
+                        break; // +0 and -0 are the same pixel
+                    }
+                }
+                if (found)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (hits.size() >= kMinHitShare * samples)
+        {
+            cv::fitLine(hits, lines[side], cv::DIST_HUBER, 0, 0.01, 0.01);
+            moved = true;
+        }
+        else
+        {
+            lines[side] = cv::Vec4f(direction.x, direction.y, start.x, start.y);
+        }
     }
-    return refined;
+    if (!moved)
+    {
+        return quad;
+    }
+    return cornersFromLines(lines, quad, 3.0 * radius).value_or(quad);
 }
 
 // Fraction of points sampled along the outline that fall on edge pixels.
@@ -230,6 +339,22 @@ double edgeSupport(const Quad& quad, const cv::Mat& evidence)
         }
     }
     return samples > 0 ? static_cast<double>(hits) / samples : 0.0;
+}
+
+bool isPlausible(const Quad& quad, double minArea)
+{
+    return quadArea(quad) >= minArea && maxCornerCosine(quad) <= kMaxCornerCosine &&
+           cv::isContourConvex(std::vector<cv::Point2f>(quad.begin(), quad.end()));
+}
+
+Candidate describe(const Quad& quad, const cv::Mat& evidence)
+{
+    Candidate candidate;
+    candidate.quad = quad;
+    candidate.support = edgeSupport(quad, evidence);
+    candidate.cosine = maxCornerCosine(quad);
+    candidate.area = quadArea(quad);
+    return candidate;
 }
 
 void collectCandidates(const cv::Mat& source, const cv::Mat& evidence, double minArea,
@@ -263,7 +388,6 @@ void collectCandidates(const cv::Mat& source, const cv::Mat& evidence, double mi
         ranked.erase(ranked.begin() + kMaxContoursPerMap, ranked.end());
     }
 
-    const double imageArea = static_cast<double>(source.total());
     for (const Ranked& item : ranked)
     {
         const std::optional<Quad> rough = approximateQuad(item.hull);
@@ -272,23 +396,92 @@ void collectCandidates(const cv::Mat& source, const cv::Mat& evidence, double mi
             continue;
         }
         const Quad quad = refineByLineFit(*rough, *item.contour);
-        const double area = quadArea(quad);
-        const double cosine = maxCornerCosine(quad);
-        if (area < minArea || cosine > kMaxCornerCosine ||
-            !cv::isContourConvex(std::vector<cv::Point2f>(quad.begin(), quad.end())))
+        if (!isPlausible(quad, minArea))
         {
             continue;
         }
-        const double support = edgeSupport(quad, evidence);
-        if (support < kMinEdgeSupport)
+        const Candidate candidate = describe(quad, evidence);
+        if (candidate.support >= kMinEdgeSupport)
         {
-            continue;
+            candidates.push_back(candidate);
         }
+    }
+}
 
-        // Prefer outlines that lie on real edges, are close to rectangular and are large.
-        const double sizeScore = std::min(1.0, area / (0.5 * imageArea));
-        const double score = 0.5 * support + 0.25 * (1.0 - cosine) + 0.25 * sizeScore;
-        candidates.push_back({quad, score});
+MaskEvidence prepareMask(const cv::Mat& pageMask, cv::Size size)
+{
+    if (pageMask.type() != CV_8UC1)
+    {
+        throw Error("detectDocument: pageMask must be an 8-bit, 1-channel image");
+    }
+    MaskEvidence mask;
+    cv::Mat resized;
+    cv::resize(pageMask, resized, size, 0, 0, cv::INTER_LINEAR);
+    cv::threshold(resized, mask.binary, 127, 255, cv::THRESH_BINARY);
+    mask.area = cv::countNonZero(mask.binary);
+    return mask;
+}
+
+// Intersection over union of the quad's area and the mask.
+double maskOverlap(const Quad& quad, const MaskEvidence& mask)
+{
+    cv::Mat polygon = cv::Mat::zeros(mask.binary.size(), CV_8U);
+    std::vector<cv::Point> points;
+    for (const cv::Point2f& corner : quad)
+    {
+        points.emplace_back(cvRound(corner.x), cvRound(corner.y));
+    }
+    cv::fillConvexPoly(polygon, points, 255);
+    const double area = cv::countNonZero(polygon);
+    polygon &= mask.binary;
+    const double intersection = cv::countNonZero(polygon);
+    const double union_ = area + mask.area - intersection;
+    return union_ > 0 ? intersection / union_ : 0.0;
+}
+
+// Quads that fit the mask's largest region, with their sides snapped to image edges: the region's
+// own four-sided outline when it gives a plausible quad, otherwise its minimum-area rectangle. An
+// occluder that cuts a corner off the region (a five- or six-sided blob) makes the outline
+// degenerate; the rectangle still covers the visible part of the page.
+void maskCandidates(const MaskEvidence& mask, const EdgeMaps& maps, double minArea, std::vector<Candidate>& candidates)
+{
+    std::vector<Contour> contours;
+    cv::findContours(mask.binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
+    const auto largest = std::max_element(contours.begin(), contours.end(), [](const Contour& a, const Contour& b) {
+        return cv::contourArea(a) < cv::contourArea(b);
+    });
+    if (largest == contours.end() || cv::contourArea(*largest) < minArea)
+    {
+        return;
+    }
+
+    Contour hull;
+    cv::convexHull(*largest, hull);
+    // A 256 x 256 mask cell spans ~2.5 px of a 640 px working image; models err by a cell or two.
+    const double radius = std::max(4.0, kSnapRadius * std::max(mask.binary.cols, mask.binary.rows));
+    const auto add = [&](const Quad& start) {
+        const Quad quad = snapToEdges(start, maps.thin, radius);
+        if (!isPlausible(quad, minArea))
+        {
+            return false;
+        }
+        candidates.push_back(describe(quad, maps.evidence));
+        return true;
+    };
+
+    if (const std::optional<Quad> outline = approximateQuad(hull))
+    {
+        if (add(refineByLineFit(*outline, *largest)))
+        {
+            return;
+        }
+    }
+    cv::Point2f box[4];
+    cv::minAreaRect(hull).points(box);
+    const Quad rectangle = orderCorners(std::vector<cv::Point2f>(box, box + 4));
+    if (!add(refineByLineFit(rectangle, *largest)))
+    {
+        add(rectangle);
     }
 }
 
@@ -312,6 +505,12 @@ DetectResult detectDocument(const cv::Mat& image, const DetectOptions& options)
     {
         cv::resize(image, small, cv::Size(), scale, scale, cv::INTER_AREA);
     }
+    std::optional<MaskEvidence> mask;
+    if (!options.pageMask.empty())
+    {
+        mask = prepareMask(options.pageMask, small.size());
+    }
+
     const EdgeMaps maps = buildEdgeMaps(small);
     const double minArea = options.minAreaRatio * static_cast<double>(small.total());
     std::vector<Candidate> candidates;
@@ -319,9 +518,32 @@ DetectResult detectDocument(const cv::Mat& image, const DetectOptions& options)
     {
         collectCandidates(source, maps.evidence, minArea, candidates);
     }
+    if (mask)
+    {
+        maskCandidates(*mask, maps, minArea, candidates);
+    }
+
+    // Prefer outlines that lie on real edges and are close to rectangular. Without a mask, larger
+    // outlines win (the document is usually the main subject); with a mask, the outline that
+    // covers the same region as the mask wins.
+    const double imageArea = static_cast<double>(small.total());
+    for (Candidate& candidate : candidates)
+    {
+        if (mask)
+        {
+            candidate.score = 0.3 * candidate.support + 0.2 * (1.0 - candidate.cosine) +
+                              0.5 * maskOverlap(candidate.quad, *mask);
+        }
+        else
+        {
+            const double sizeScore = std::min(1.0, candidate.area / (0.5 * imageArea));
+            candidate.score = 0.5 * candidate.support + 0.25 * (1.0 - candidate.cosine) + 0.25 * sizeScore;
+        }
+    }
 
     DetectResult result;
     result.corners = fullFrameQuad(image.size());
+    result.usedPageMask = mask.has_value();
     const auto best = std::max_element(candidates.begin(), candidates.end(),
                                        [](const Candidate& a, const Candidate& b) {
                                            return a.score < b.score;
@@ -332,7 +554,7 @@ DetectResult detectDocument(const cv::Mat& image, const DetectOptions& options)
     }
 
     result.found = true;
-    result.confidence = std::clamp(best->score, 0.0, 1.0);
+    result.confidence = std::clamp(best->score - (mask ? kMaskScoreOffset : 0.0), 0.0, 1.0);
     const float maxX = static_cast<float>(image.cols - 1);
     const float maxY = static_cast<float>(image.rows - 1);
     const float inverseScale = static_cast<float>(1.0 / scale);

@@ -45,9 +45,28 @@ export class DocScanner {
     return this.#module.version();
   }
 
-  /** Finds the document/card outline. Show `corners` to the user so they can adjust them. */
+  /** Default `DetectOptions.segmenterThreshold`: below this confidence the segmenter runs. */
+  get pageMaskThreshold(): number {
+    return this.#module.pageMaskThreshold();
+  }
+
+  /**
+   * Finds the document/card outline. Show `corners` to the user so they can adjust them.
+   * With `options.segmenter`, uncertain photos get a second pass guided by the segmentation model.
+   */
   detect(image: ImageLike, options: DetectOptions = {}): DetectResult {
-    return this.#module.detect(image, options);
+    const { segmenter, segmenterThreshold, ...detectOptions } = options;
+    if (!segmenter || detectOptions.pageMask) {
+      return this.#module.detect(image, detectOptions);
+    }
+    const threshold = segmenterThreshold ?? this.pageMaskThreshold;
+    if (threshold <= 1) {
+      const first = this.#module.detect(image, detectOptions);
+      if (first.found && first.confidence >= threshold) {
+        return first;
+      }
+    }
+    return this.#module.detect(image, { ...detectOptions, pageMask: segmenter.segment(image) });
   }
 
   /** Cuts out the quad and removes the perspective. */
@@ -62,6 +81,11 @@ export class DocScanner {
 
   /** detect → warp → enhance in one call. Keeps the whole frame when nothing is detected. */
   scan(image: ImageLike, options: ScanOptions = {}): ScanResult {
+    if (!options.detection && options.detect?.segmenter) {
+      // The cascade runs in JavaScript (the segmenter is another module): detect first, then let
+      // the core warp and enhance with that detection.
+      return this.#module.scan(image, { ...options, detection: this.detect(image, options.detect) });
+    }
     return this.#module.scan(image, options);
   }
 }

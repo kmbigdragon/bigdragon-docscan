@@ -33,7 +33,10 @@ const SUCCESS = 0.95; // a frame counts as "correct" from this Jaccard index on
 function readResults(file) {
   const [header, ...lines] = readFileSync(file, 'utf8').trim().split(/\r?\n/);
   const columns = header.split(',');
-  const numeric = new Set(['loaded', 'found', 'confidence', 'jaccard', 'corner_err_mean', 'corner_err_max', 'corner_err_px', 'detect_ms']);
+  const numeric = new Set([
+    'loaded', 'found', 'confidence', 'jaccard', 'corner_err_mean', 'corner_err_max', 'corner_err_px', 'detect_ms',
+    'segmented', 'segment_ms', // only with docscan-bench --model
+  ]);
   return lines.map((line) => {
     const fields = line.split(',');
     const row = {};
@@ -115,6 +118,13 @@ function summarize(rows) {
   const jaccard = rows.map((r) => r.jaccard).sort((a, b) => a - b);
   const time = rows.map((r) => r.detect_ms).sort((a, b) => a - b);
   const cornerMax = rows.map((r) => r.corner_err_max).sort((a, b) => a - b);
+  // Page segmenter (docscan-ml): how often the cascade ran it and what one run costs. Runs
+  // without --model also write the columns (all 0).
+  const withModel = rows.some((r) => r.segmented);
+  const segmentTime = rows.filter((r) => r.segmented).map((r) => r.segment_ms).sort((a, b) => a - b);
+  const segmenter = withModel
+    ? { rate: segmentTime.length / rows.length, timeP50: quantile(segmentTime, 0.5), timeP95: quantile(segmentTime, 0.95) }
+    : undefined;
   return {
     frames: rows.length,
     groups: new Set(rows.map((r) => r.group)).size,
@@ -130,6 +140,7 @@ function summarize(rows) {
     timeP50: quantile(time, 0.5),
     timeP95: quantile(time, 0.95),
     unreadable: rows.filter((r) => !r.loaded).length,
+    segmenter,
   };
 }
 
@@ -153,7 +164,12 @@ output.push(`| Mean corner error (% of page diagonal) | ${ci(summary.cornerError
 output.push(`| Worst-corner error, 95th percentile | ${pct(summary.cornerErrorMaxP95)} |`);
 output.push(`| Reported "found" | ${pct(summary.foundRate)} |`);
 output.push(`| Confidence AUROC (JI >= ${SUCCESS} vs below) | ${f3(summary.confidenceAuroc)} |`);
-output.push(`| Detect time p50 / p95 | ${summary.timeP50.toFixed(1)} / ${summary.timeP95.toFixed(1)} ms |`);
+output.push(`| Detect time p50 / p95${summary.segmenter ? ' (segmentation included)' : ''} | ${summary.timeP50.toFixed(1)} / ${summary.timeP95.toFixed(1)} ms |`);
+if (summary.segmenter) {
+  const { rate, timeP50, timeP95 } = summary.segmenter;
+  const ms = (x) => (Number.isFinite(x) ? x.toFixed(1) : 'n/a');
+  output.push(`| Page segmenter ran on (docscan-ml) | ${pct(rate)}, ${ms(timeP50)} / ${ms(timeP95)} ms p50 / p95 per run |`);
+}
 if (summary.unreadable) output.push(`| Unreadable images (scored 0) | ${summary.unreadable} |`);
 
 const byKey = new Map();
@@ -169,9 +185,12 @@ for (const [key, groupRows] of [...byKey].sort()) {
 const worst = Number(options.worst);
 if (worst > 0) {
   // Error analysis starts here: open these with `docscan-cli <image> out.png --debug outline.jpg`.
-  output.push('', `## ${worst} worst frames`, '', '| Image | JI | Found | Confidence |', '| --- | --- | --- | --- |');
+  const mask = summary.segmenter !== undefined;
+  output.push('', `## ${worst} worst frames`, '', `| Image | JI | Found | Confidence |${mask ? ' Page mask |' : ''}`);
+  output.push(`| --- | --- | --- | --- |${mask ? ' --- |' : ''}`);
   for (const row of [...rows].sort((a, b) => a.jaccard - b.jaccard).slice(0, worst)) {
-    output.push(`| ${row.image} | ${f3(row.jaccard)} | ${row.found ? 'yes' : 'no'} | ${f3(row.confidence)} |`);
+    const used = mask ? ` ${row.segmented ? 'yes' : 'no'} |` : '';
+    output.push(`| ${row.image} | ${f3(row.jaccard)} | ${row.found ? 'yes' : 'no'} | ${f3(row.confidence)} |${used}`);
   }
 }
 

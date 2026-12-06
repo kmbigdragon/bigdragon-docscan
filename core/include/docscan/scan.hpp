@@ -4,12 +4,17 @@
 #include "docscan/enhance.hpp"
 #include "docscan/warp.hpp"
 
+#include <optional>
+
 namespace docscan
 {
 
 struct ScanOptions
 {
     DetectOptions detect;
+    /// Skip detection and use this result: corners the user adjusted, or a detection made earlier
+    /// (e.g. with a page mask from docscan-ml). `detect` is then ignored.
+    std::optional<DetectResult> detection;
     WarpOptions warp;
     EnhanceMode enhance = EnhanceMode::None;
 };

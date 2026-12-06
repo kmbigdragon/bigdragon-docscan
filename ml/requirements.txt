@@ -1,0 +1,16 @@
+# docscan-ml: training (train.py), data preparation (prepare.py) and export (export.py).
+# Install PyTorch for your GPU first (https://pytorch.org/get-started/locally/), then:
+#   pip install -r ml/requirements.txt
+# Versions the shipped model was trained and exported with: torch 2.15, torchvision 0.29, numpy 2.5,
+# opencv-python 5.0, pillow 12.3.
+torch>=2.6
+torchvision>=0.21
+numpy>=2.0
+opencv-python>=4.10
+pillow>=10
+# PyTorch -> ncnn conversion and the post-export check. Keep both on the ncnn release that
+# scripts/build-ncnn.mjs builds (NCNN_VERSION), so the runtime knows every exported layer.
+pnnx==20261020
+ncnn==1.0.20261020
+onnx>=1.17
+onnxscript>=0.2

@@ -109,6 +109,135 @@ TEST(Detect, ReturnsFullFrameWhenNothingIsFound)
     EXPECT_EQ(result.corners, fullFrameQuad(image.size()));
 }
 
+// ---- with a page mask (docscan-ml) ----------------------------------------------------------------
+
+TEST(Detect, PageMaskPicksThePageOverAStrongerOutline)
+{
+    // A low-contrast page next to a larger, high-contrast dark object (a laptop, a book cover):
+    // edges alone prefer the object, the mask says where the page is.
+    const Quad page = {cv::Point2f(760, 260), cv::Point2f(1160, 280), cv::Point2f(1140, 820),
+                       cv::Point2f(740, 800)};
+    cv::Mat image = test::renderDocument({1280, 960}, page, cv::Scalar(215, 215, 215), cv::Scalar(190, 192, 195));
+    cv::rectangle(image, cv::Rect(60, 120, 600, 720), cv::Scalar(30, 30, 35), cv::FILLED);
+
+    const DetectResult classical = detectDocument(image);
+    ASSERT_TRUE(classical.found);
+    EXPECT_GT(cv::norm(classical.corners[0] - page[0]), 100.0) << "the scene no longer fools edges alone";
+
+    DetectOptions options;
+    options.pageMask = test::renderPageMask(image.size(), page);
+    const DetectResult result = detectDocument(image, options);
+
+    ASSERT_TRUE(result.found);
+    EXPECT_TRUE(result.usedPageMask);
+    expectCornersNear(result.corners, page);
+}
+
+TEST(Detect, SnapsACoarsePageMaskToTheEdges)
+{
+    const Quad truth = {cv::Point2f(180, 120), cv::Point2f(1020, 160), cv::Point2f(1100, 840),
+                        cv::Point2f(120, 780)};
+    const cv::Mat image = test::renderDocument({1280, 960}, truth);
+
+    // 64 x 64 mask, 8 px too large all around: the sides must come from the image edges.
+    DetectOptions options;
+    options.pageMask = test::renderPageMask(image.size(), truth, 64, 8.f);
+    const DetectResult result = detectDocument(image, options);
+
+    ASSERT_TRUE(result.found);
+    EXPECT_TRUE(result.usedPageMask);
+    expectCornersNear(result.corners, truth);
+}
+
+TEST(Detect, PageMaskBridgesOccludedSides)
+{
+    // Thick cables across every side break the page outline into pieces.
+    const Quad truth = {cv::Point2f(300, 200), cv::Point2f(980, 230), cv::Point2f(950, 760),
+                        cv::Point2f(330, 740)};
+    cv::Mat image = test::renderDocument({1280, 960}, truth);
+    cv::line(image, {0, 470}, {1280, 520}, cv::Scalar(20, 20, 20), 28, cv::LINE_AA);
+    cv::line(image, {620, 0}, {700, 960}, cv::Scalar(20, 20, 20), 28, cv::LINE_AA);
+
+    // The mask is 12 px too large: only snapping the visible parts of each side onto the image
+    // edges brings the corners back.
+    DetectOptions options;
+    options.pageMask = test::renderPageMask(image.size(), truth, 256, 12.f);
+    const DetectResult result = detectDocument(image, options);
+
+    ASSERT_TRUE(result.found);
+    expectCornersNear(result.corners, truth);
+}
+
+TEST(Detect, PageMaskWithACornerCutOffStillLeadsToThePage)
+{
+    // A dark object over one corner hides it from the image edges and from the model: both the
+    // visible page and the mask are five-sided, and no four-point outline of either is a plausible
+    // quad. The mask's bounding rectangle must still put the result on the page, not on the
+    // stronger outline next to it (SmartDoc background 5: pens and cables over the page).
+    const Quad page = {cv::Point2f(760, 260), cv::Point2f(1160, 280), cv::Point2f(1140, 820),
+                       cv::Point2f(740, 800)};
+    cv::Mat image = test::renderDocument({1280, 960}, page, cv::Scalar(215, 215, 215), cv::Scalar(190, 192, 195));
+    cv::rectangle(image, cv::Rect(60, 120, 600, 720), cv::Scalar(30, 30, 35), cv::FILLED);
+
+    // The corner cut off along the line from 85 % of the top side to 70 % of the left side.
+    const cv::Point2f center = (page[0] + page[1] + page[2] + page[3]) * 0.25f;
+    const std::vector<cv::Point2f> corner = {page[0] + (page[0] - center) * 0.3f, page[0] + (page[1] - page[0]) * 0.85f,
+                                             page[0] + (page[3] - page[0]) * 0.7f};
+    const auto scaled = [&](float sx, float sy) {
+        std::vector<cv::Point> points;
+        for (const cv::Point2f& p : corner)
+        {
+            points.emplace_back(cvRound(p.x * sx), cvRound(p.y * sy));
+        }
+        return points;
+    };
+    cv::fillConvexPoly(image, scaled(1.f, 1.f), cv::Scalar(40, 45, 50));
+    const int size = 256;
+    cv::Mat mask = test::renderPageMask(image.size(), page, size);
+    cv::fillConvexPoly(mask, scaled(static_cast<float>(size) / image.cols, static_cast<float>(size) / image.rows),
+                       cv::Scalar(0));
+
+    DetectOptions options;
+    options.pageMask = mask;
+    const DetectResult result = detectDocument(image, options);
+
+    ASSERT_TRUE(result.found);
+    EXPECT_TRUE(result.usedPageMask);
+    const cv::Point2f found = (result.corners[0] + result.corners[1] + result.corners[2] + result.corners[3]) * 0.25f;
+    EXPECT_GE(cv::pointPolygonTest(std::vector<cv::Point2f>(page.begin(), page.end()), found, false), 0.0)
+        << "result centred at " << found << ", outside the page";
+}
+
+TEST(Detect, EmptyPageMaskStillReportsEdgeCandidates)
+{
+    const Quad truth = {cv::Point2f(200, 150), cv::Point2f(1000, 150), cv::Point2f(1000, 800),
+                        cv::Point2f(200, 800)};
+    const cv::Mat image = test::renderDocument({1280, 960}, truth);
+
+    DetectOptions options;
+    options.pageMask = cv::Mat::zeros(64, 64, CV_8UC1);
+    const DetectResult withEmptyMask = detectDocument(image, options);
+    const DetectResult classical = detectDocument(image);
+
+    ASSERT_TRUE(withEmptyMask.found);
+    EXPECT_TRUE(withEmptyMask.usedPageMask);
+    EXPECT_LT(withEmptyMask.confidence, classical.confidence) << "the model disagrees: lower confidence";
+}
+
+TEST(Detect, NeedsPageMaskOnlyForUncertainResults)
+{
+    DetectResult result;
+    EXPECT_TRUE(needsPageMask(result)); // not found
+    result.found = true;
+    result.confidence = 0.9;
+    EXPECT_FALSE(needsPageMask(result));
+    result.confidence = 0.5;
+    EXPECT_TRUE(needsPageMask(result));
+    EXPECT_FALSE(needsPageMask(result, 0.4));
+    result.usedPageMask = true;
+    EXPECT_FALSE(needsPageMask(result)); // already had its mask
+}
+
 TEST(Detect, RejectsInvalidInput)
 {
     EXPECT_THROW(detectDocument(cv::Mat()), Error);
@@ -117,6 +246,10 @@ TEST(Detect, RejectsInvalidInput)
     DetectOptions options;
     options.workingSize = 10;
     EXPECT_THROW(detectDocument(cv::Mat(100, 100, CV_8UC1, cv::Scalar(0)), options), Error);
+
+    DetectOptions colorMask;
+    colorMask.pageMask = cv::Mat(64, 64, CV_8UC3, cv::Scalar::all(255));
+    EXPECT_THROW(detectDocument(cv::Mat(100, 100, CV_8UC1, cv::Scalar(0)), colorMask), Error);
 }
 
 } // namespace

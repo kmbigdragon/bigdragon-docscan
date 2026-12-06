@@ -16,6 +16,7 @@ import type {
 
 export interface DocScanModule {
   version(): string;
+  pageMaskThreshold(): number;
   detect(image: ImageLike, options: DetectOptions): DetectResult;
   warp(image: ImageLike, corners: Quad, options: WarpOptions): RgbaImage;
   enhance(image: ImageLike, mode: EnhanceMode): RgbaImage;

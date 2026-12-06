@@ -2,9 +2,12 @@
 /build/
 /dist/
 /node_modules/
+/packages/*/dist/
+/packages/*/node_modules/
 
-# Dependencies fetched/built by scripts (OpenCV source, wasm build)
+# Dependencies fetched/built by scripts (OpenCV and ncnn sources and builds)
 /third_party/opencv/
+/third_party/ncnn/
 
 # Evaluation datasets (downloaded by scripts/datasets/*) and benchmark outputs
 /data/
@@ -18,3 +21,12 @@ CMakeUserPresets.json
 *.user
 .DS_Store
 Thumbs.db
+
+# docscan-ml training (ml/): virtual environment, checkpoints, generated data
+/ml/.venv/
+/ml/runs/
+/ml/*.log
+__pycache__/
+
+# Tarballs from `npm run release:pack` (CI builds and attaches its own)
+/*.tgz

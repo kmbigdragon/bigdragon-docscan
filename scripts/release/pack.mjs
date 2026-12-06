@@ -1,23 +1,38 @@
 #!/usr/bin/env node
-// Packs the npm tarball without the dev-only `prepare` script (husky): npm >= 11 would warn
-// everyone installing the tarball about an unapproved install script. package.json is restored
-// afterwards, even on failure. Prints only the tarball file name (for CI).
-//   node scripts/release/pack.mjs
+// Packs an npm tarball into the repository root, without the dev-only `prepare` script (husky):
+// npm >= 11 would warn everyone installing the tarball about an unapproved install script.
+// package.json is restored afterwards, even on failure. Prints only the tarball file name (for CI).
+//   node scripts/release/pack.mjs [docscan|docscan-ml]   (default: docscan)
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { repoRoot } from '../lib/toolchain.mjs';
+import { PACKAGES } from './packages.mjs';
 
-const manifestPath = join(repoRoot, 'package.json');
+const name = process.argv[2] ?? 'docscan';
+const pkg = PACKAGES[name];
+if (!pkg) {
+  console.error(`Unknown package "${name}"; expected one of ${Object.keys(PACKAGES).join(', ')}`);
+  process.exit(1);
+}
+
+const manifestPath = join(pkg.dir, 'package.json');
 const original = readFileSync(manifestPath, 'utf8');
 const manifest = JSON.parse(original);
-delete manifest.scripts.prepare;
-
-writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+if (manifest.scripts?.prepare) {
+  delete manifest.scripts.prepare;
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+}
 let result;
 try {
-  result = spawnSync('npm pack --silent', { cwd: repoRoot, shell: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  // Fixed command line (no user input): npm is npm.cmd on Windows, which needs a shell.
+  result = spawnSync(`npm pack --silent --pack-destination "${repoRoot}"`, {
+    cwd: pkg.dir,
+    shell: true,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
 } finally {
   writeFileSync(manifestPath, original);
 }

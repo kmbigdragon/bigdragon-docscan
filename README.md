@@ -24,6 +24,21 @@ Mỗi bản phát hành trên [GitHub Releases](https://github.com/kmbigdragon/b
 npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v0.1.0/docscan-0.1.0.tgz
 ```
 
+Tuỳ chọn: **docscan-ml** (≈ 0.5 MB wasm, brotli) là model phân đoạn trang cho ảnh khó: bàn bừa bộn, viền trang
+bị che, giấy trắng trên nền sáng. Nó chỉ chạy khi bộ phát hiện cổ điển không chắc chắn, và có thể tải sau
+bằng `import()`. Tarball của nó nằm trong cùng bản phát hành, cùng số phiên bản với docscan:
+
+```bash
+npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/vX.Y.Z/docscan-ml-X.Y.Z.tgz
+```
+
+```js
+const { createPageSegmenter } = await import('docscan-ml');
+const result = scanner.detect(imageData, { segmenter: await createPageSegmenter() });
+```
+
+Cách dùng, huấn luyện, fine-tune và các bộ dữ liệu gợi ý: [docs/ML.md](docs/ML.md).
+
 Quy trình CI/CD và cách phát hành phiên bản mới: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Kiến trúc
@@ -37,6 +52,10 @@ Quy trình CI/CD và cách phát hành phiên bản mới: [docs/RELEASING.md](d
    │
    ├── apps/cli/            ← docscan-cli: chạy pipeline trên file ảnh (native, để tinh chỉnh thuật toán)
    └── tests/cpp/           ← unit test GoogleTest (native, ảnh tổng hợp có ground truth)
+
+ docscan-ml (tuỳ chọn)
+ ml/ (PyTorch) ──export──> models/pageseg (ncnn) ──#embed──┐
+ segmenter/ (C++, ncnn) ── bindings/wasm-ml/ ──────────────┴─> packages/docscan-ml/dist (docscan-ml.wasm)
 ```
 
 | Thư mục | Nội dung |
@@ -48,7 +67,11 @@ Quy trình CI/CD và cách phát hành phiên bản mới: [docs/RELEASING.md](d
 | `apps/cli/` | Công cụ dòng lệnh native |
 | `tests/cpp/`, `tests/js/` | Test C++ (GoogleTest) và test API JS (`node:test`) |
 | `examples/web/`, `examples/node/` | Demo trình duyệt (kéo góc để chỉnh) và script Node (dùng `sharp`) |
-| `scripts/` | Build OpenCV cho wasm, build module wasm, server tĩnh cho demo |
+| `scripts/` | Build OpenCV/ncnn cho wasm, build module wasm, server tĩnh cho demo, script phát hành |
+| `segmenter/` | docscan-ml phía C++: `PageSegmenter` (ncnn) và `detectDocumentCascade` |
+| `bindings/wasm-ml/`, `packages/docscan-ml/` | Module wasm của docscan-ml (nhúng sẵn model) và gói npm của nó |
+| `models/pageseg/` | Model phân đoạn trang đã xuất (ncnn, fp16) + `pageseg.json` (thông tin huấn luyện) |
+| `ml/` | Python: sinh dữ liệu, huấn luyện, xuất model ([ml/README.md](ml/README.md)) |
 
 Quy ước: lõi C++ nhận ảnh 8-bit 1/3/4 kênh theo thứ tự **BGR(A)** của OpenCV; phía JS luôn là **RGBA**
 (giống `ImageData`). Binding lo việc chuyển đổi.
@@ -60,6 +83,8 @@ Quy ước: lõi C++ nhận ảnh 8-bit 1/3/4 kênh theo thứ tự **BGR(A)** c
 - [Emscripten](https://emscripten.org/docs/getting_started/downloads.html) (`emcc` trên PATH hoặc biến `EMSDK`)
 - Cho bản native: trình biên dịch C++17 + OpenCV 4.x. Trên Windows dùng MSYS2 UCRT64:
   `pacman -S mingw-w64-ucrt-x86_64-{gcc,opencv}`. Trên Linux: `apt install libopencv-dev`.
+- Chỉ khi huấn luyện lại docscan-ml: Python ≥ 3.11 + PyTorch, nên có GPU ([ml/README.md](ml/README.md)).
+  Build docscan-ml thì không cần Python, vì model đã xuất sẵn trong `models/pageseg/`.
 
 ## Bắt đầu
 
@@ -69,6 +94,11 @@ npm run opencv:wasm     # MỘT LẦN: build OpenCV (core + imgproc) cho wasm �
 npm run build           # build dist/wasm/* rồi compile TypeScript → dist/
 npm test                # test API JS trên Node
 npm run serve           # mở http://localhost:8080/examples/web/
+
+# tuỳ chọn, docscan-ml (demo web có công tắc bật/tắt model)
+npm run ncnn:wasm       # MỘT LẦN: build ncnn cho wasm → third_party/ncnn/wasm
+npm run build:ml        # → packages/docscan-ml/dist
+npm run test:ml
 ```
 
 `npm run opencv:wasm -- --version 4.14.0` để đổi phiên bản OpenCV, `--no-simd` để bỏ SIMD
@@ -114,7 +144,7 @@ Cảnh báo `Module "node:module" has been externalized` khi build là vô hại
 
 ```bash
 npm install ../docscan          # khi phát triển: link tới thư mục (cần `npm run build` trong docscan trước)
-# hoặc: npm pack trong docscan, rồi npm install ./docscan-0.1.0.tgz
+# hoặc: npm run release:pack trong docscan, rồi npm install ../docscan/docscan-X.Y.Z.tgz
 ```
 
 Khi link bằng thư mục, Vite dev server chặn file ngoài dự án (lỗi 403 khi tải `docscan.wasm`):
@@ -158,10 +188,13 @@ Web Worker để không đơ giao diện:
 // docscan.worker.ts
 import { createDocScanner, type ScanOptions } from 'docscan';
 const scannerPromise = createDocScanner();
+// docscan-ml (tuỳ chọn) chạy trong cùng worker; Vite tách nó thành chunk riêng, chỉ tải khi gọi import().
+const segmenterPromise = import('docscan-ml').then(({ createPageSegmenter }) => createPageSegmenter());
 self.onmessage = async (e: MessageEvent<{ id: number; photo: ImageData; options: ScanOptions }>) => {
   const { id, photo, options } = e.data;
   try {
-    const result = (await scannerPromise).scan(photo, options);
+    const segmenter = await segmenterPromise;
+    const result = (await scannerPromise).scan(photo, { ...options, detect: { ...options.detect, segmenter } });
     self.postMessage({ id, result }, { transfer: [result.image.data.buffer] });
   } catch (error) {
     self.postMessage({ id, error: (error as Error).message });
@@ -189,7 +222,8 @@ Next.js (chưa kiểm chứng): chỉ gọi docscan ở client (`'use client'`, 
 
 Chất lượng phát hiện được đo trên bộ chuẩn ICDAR 2015 SmartDoc (24 889 frame) theo đúng giao thức
 Jaccard index của cuộc thi, có khoảng tin cậy bootstrap và so sánh ghép cặp giữa các phiên bản.
-Hiện tại: **mean JI 0.869** (nền 1–3 ≈ 0.97). Cách chạy, chỉ số, kết quả và nhật ký thí nghiệm:
+Hiện tại: **mean JI 0.871** với bộ cổ điển, **0.934** khi bật docscan-ml (tập `test`; nền 1–4 ≈ 0.97).
+Cách chạy, chỉ số, kết quả và nhật ký thí nghiệm:
 [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ```bash
@@ -203,7 +237,8 @@ npm run eval:report -- bench-results/run.csv --baseline bench-results/baseline.c
 - [ ] Tinh chỉnh góc ở độ phân giải gốc (hiện góc tìm ở ảnh 640px rồi phóng lên).
 - [ ] Ước lượng tỉ lệ thật từ phối cảnh (Zhang & He 2007) thay vì dùng cạnh dài nhất.
 - [ ] Phát hiện bằng đường Hough khi một góc bị che hoặc nằm ngoài khung hình.
-- [ ] Bộ phát hiện học máy (segmentation ONNX qua `cv::dnn`) cho nền phức tạp.
+- [x] Bộ phát hiện học máy cho nền phức tạp: docscan-ml, phân đoạn trang bằng ncnn, chạy theo cascade ([docs/ML.md](docs/ML.md)).
+- [ ] Fine-tune docscan-ml trên ảnh thật (RWMD-Extended, MIDV, ảnh của ứng dụng); tách nhiều tài liệu trong một mask.
 - [ ] Tự xoay theo hướng chữ (0/90/180/270), phát hiện nhiều tài liệu trong một ảnh.
 - [ ] Web Worker wrapper; tuỳ chọn bản wasm đa luồng (pthreads, cần header COOP/COEP).
 - [ ] Phát hiện liên tục trên luồng camera (giữ ổn định góc giữa các khung hình).

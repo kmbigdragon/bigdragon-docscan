@@ -91,5 +91,31 @@ TEST(Scan, CropsDetectedDocument)
     EXPECT_EQ(result.image.channels(), 1);
 }
 
+TEST(Scan, UsesAGivenDetectionInsteadOfDetecting)
+{
+    const Quad page = {cv::Point2f(200, 150), cv::Point2f(1000, 150), cv::Point2f(1000, 750),
+                       cv::Point2f(200, 750)};
+    const cv::Mat image = test::renderDocument({1280, 960}, page);
+
+    // Corners "adjusted by the user": a 300 x 200 region that is not the page.
+    DetectResult adjusted;
+    adjusted.found = true;
+    adjusted.corners = {cv::Point2f(50, 50), cv::Point2f(349, 50), cv::Point2f(349, 249), cv::Point2f(50, 249)};
+    ScanOptions options;
+    options.detection = adjusted;
+    const ScanResult result = scanDocument(image, options);
+
+    EXPECT_EQ(result.detection.corners, adjusted.corners);
+    EXPECT_EQ(result.image.size(), cv::Size(300, 200));
+
+    // Not found: the whole frame is kept, whatever the corners say.
+    DetectResult none;
+    none.corners = adjusted.corners;
+    options.detection = none;
+    const ScanResult kept = scanDocument(image, options);
+    EXPECT_EQ(kept.image.size(), image.size());
+    EXPECT_EQ(kept.detection.corners, fullFrameQuad(image.size()));
+}
+
 } // namespace
 } // namespace docscan

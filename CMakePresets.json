@@ -31,12 +31,25 @@
         "DOCSCAN_BUILD_WASM": "ON",
         "OpenCV_DIR": "${sourceDir}/third_party/opencv/wasm/lib/cmake/opencv4"
       }
+    },
+    {
+      "name": "wasm-ml",
+      "displayName": "WebAssembly docscan-ml module (prefer `npm run build:ml`)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/wasm-ml",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DOCSCAN_ML_ONLY": "ON",
+        "ncnn_DIR": "${sourceDir}/third_party/ncnn/wasm/lib/cmake/ncnn"
+      }
     }
   ],
   "buildPresets": [
     { "name": "native", "configurePreset": "native" },
     { "name": "native-release", "configurePreset": "native-release" },
-    { "name": "wasm", "configurePreset": "wasm" }
+    { "name": "wasm", "configurePreset": "wasm" },
+    { "name": "wasm-ml", "configurePreset": "wasm-ml" }
   ],
   "testPresets": [
     { "name": "native", "configurePreset": "native", "output": { "outputOnFailure": true } },

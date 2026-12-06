@@ -1,6 +1,7 @@
 # Release: pushing a tag vX.Y.Z (created by `npm version X.Y.Z`) builds and tests everything,
-# then publishes a GitHub Release with the installable tarball and its SHA-256 checksum:
+# then publishes a GitHub Release with the installable tarballs and their SHA-256 checksums:
 #   npm install https://github.com/<owner>/<repo>/releases/download/vX.Y.Z/docscan-X.Y.Z.tgz
+#   npm install https://github.com/<owner>/<repo>/releases/download/vX.Y.Z/docscan-ml-X.Y.Z.tgz  (optional)
 # Tags with a suffix (v0.3.0-rc.1) become pre-releases. See docs/RELEASING.md.
 name: Release
 
@@ -55,22 +56,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          shopt -s nullglob
-          tarballs=(*.tgz)
-          if [[ ${#tarballs[@]} -ne 1 ]]; then echo "expected exactly one tarball, got ${#tarballs[@]}"; exit 1; fi
-          tarball=${tarballs[0]}
+          version=${TAG#v}
+          tarballs=("docscan-$version.tgz" "docscan-ml-$version.tgz")
+          for tarball in "${tarballs[@]}"; do
+            if [[ ! -f "$tarball" ]]; then echo "missing $tarball (got: $(ls))"; exit 1; fi
+          done
 
-          # Release notes: docs/releases/<tag>.md when it exists, otherwise just the install command.
+          # Release notes: docs/releases/<tag>.md when it exists, otherwise just the install commands.
           # GitHub's generated list of changes is appended either way.
           written="../source/docs/releases/$TAG.md"
           if [[ -f "$written" ]]; then
             cp "$written" ../notes.md
           else
-            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$tarball"
+            base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
             # shellcheck disable=SC2016 # the backticks are a literal Markdown code fence
-            printf '## Cài đặt\n\n```bash\nnpm install %s\n```\n' "$url" > ../notes.md
+            printf '## Cài đặt\n\n```bash\nnpm install %s/%s\n# tuỳ chọn: model phân đoạn trang cho ảnh khó\nnpm install %s/%s\n```\n' \
+              "$base" "${tarballs[0]}" "$base" "${tarballs[1]}" > ../notes.md
           fi
 
           flags=(--title "docscan $TAG" --notes-file ../notes.md --generate-notes --verify-tag)
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" "$tarball" "$tarball.sha256" --repo "$GITHUB_REPOSITORY" "${flags[@]}"
+          assets=()
+          for tarball in "${tarballs[@]}"; do assets+=("$tarball" "$tarball.sha256"); done
+          gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" "${flags[@]}"

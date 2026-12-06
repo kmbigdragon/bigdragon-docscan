@@ -7,6 +7,9 @@
 #include "metrics.hpp"
 
 #include <docscan/docscan.hpp>
+#ifdef DOCSCAN_HAVE_SEGMENTER
+#include <docscan/cascade.hpp>
+#endif
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -34,6 +37,10 @@ Options:
   --threads <n>         worker threads; use 1 for timing figures    (default: all cores)
   --working-size <px>   DetectOptions::workingSize                  (default: library default)
   --min-area <ratio>    DetectOptions::minAreaRatio                 (default: library default)
+  --model <dir|prefix>  docscan-ml: run the page segmenter on uncertain images and detect again
+                        with its mask (e.g. models/pageseg)         (default: classical only)
+  --mask-threshold <t>  confidence below which the segmenter runs; > 1 = always
+                                                                    (default: kPageMaskThreshold)
 )";
 
 struct Sample
@@ -51,7 +58,9 @@ struct Outcome
     bool loaded = false;
     docscan::DetectResult detection;
     docscan::eval::QuadMetrics metrics;
-    double milliseconds = 0.0;
+    double milliseconds = 0.0;        // whole detection, segmentation included
+    bool segmented = false;           // the page segmenter ran
+    double segmentMilliseconds = 0.0; // of which segmentation
 };
 
 struct Options
@@ -62,7 +71,17 @@ struct Options
     int stride = 1;
     unsigned threads = std::max(1u, std::thread::hardware_concurrency());
     docscan::DetectOptions detect;
+    std::string model;
+    double maskThreshold = docscan::kPageMaskThreshold;
 };
+
+#ifdef DOCSCAN_HAVE_SEGMENTER
+using Segmenter = docscan::PageSegmenter;
+#else
+struct Segmenter
+{
+};
+#endif
 
 std::vector<std::string> splitCsvLine(const std::string& line)
 {
@@ -129,7 +148,7 @@ std::vector<Sample> loadManifest(const Options& options)
     return samples;
 }
 
-Outcome evaluate(const Sample& sample, const Options& options)
+Outcome evaluate(const Sample& sample, const Options& options, [[maybe_unused]] Segmenter* segmenter)
 {
     Outcome outcome;
     const cv::Mat image = cv::imread((options.manifest.parent_path() / sample.image).string(), cv::IMREAD_COLOR);
@@ -139,7 +158,20 @@ Outcome evaluate(const Sample& sample, const Options& options)
     }
     outcome.loaded = true;
     const auto start = std::chrono::steady_clock::now();
-    outcome.detection = docscan::detectDocument(image, options.detect);
+#ifdef DOCSCAN_HAVE_SEGMENTER
+    if (segmenter != nullptr)
+    {
+        docscan::CascadeInfo info;
+        outcome.detection =
+            docscan::detectDocumentCascade(image, options.detect, *segmenter, options.maskThreshold, &info);
+        outcome.segmented = info.segmented;
+        outcome.segmentMilliseconds = info.segmentMilliseconds;
+    }
+    else
+#endif
+    {
+        outcome.detection = docscan::detectDocument(image, options.detect);
+    }
     outcome.milliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     outcome.metrics = docscan::eval::compareQuads(outcome.detection.corners, sample.truth, sample.reference);
@@ -180,6 +212,18 @@ Options parseArgs(const std::vector<std::string>& args)
         {
             options.detect.minAreaRatio = std::stod(value());
         }
+        else if (arg == "--model")
+        {
+#ifndef DOCSCAN_HAVE_SEGMENTER
+            throw docscan::Error("--model: this build has no page segmenter (run `npm run ncnn:native`, then "
+                                 "reconfigure CMake)");
+#endif
+            options.model = value();
+        }
+        else if (arg == "--mask-threshold")
+        {
+            options.maskThreshold = std::stod(value());
+        }
         else if (arg.rfind("--", 0) == 0)
         {
             throw docscan::Error("unknown option " + arg);
@@ -206,7 +250,7 @@ void writeResults(const Options& options, const std::vector<Sample>& samples, co
         throw docscan::Error("cannot write " + options.results.string());
     }
     out << "image,group,category,split,loaded,found,confidence,jaccard,corner_err_mean,corner_err_max,"
-           "corner_err_px,detect_ms,tl_x,tl_y,tr_x,tr_y,br_x,br_y,bl_x,bl_y\n";
+           "corner_err_px,detect_ms,tl_x,tl_y,tr_x,tr_y,br_x,br_y,bl_x,bl_y,segmented,segment_ms\n";
     out << std::setprecision(6);
     for (size_t i = 0; i < samples.size(); ++i)
     {
@@ -220,7 +264,7 @@ void writeResults(const Options& options, const std::vector<Sample>& samples, co
         {
             out << ',' << corner.x << ',' << corner.y;
         }
-        out << '\n';
+        out << ',' << o.segmented << ',' << o.segmentMilliseconds << '\n';
     }
 
     // Everything needed to reproduce the run.
@@ -234,6 +278,8 @@ void writeResults(const Options& options, const std::vector<Sample>& samples, co
          << "  \"threads\": " << options.threads << ",\n"
          << "  \"working_size\": " << options.detect.workingSize << ",\n"
          << "  \"min_area_ratio\": " << options.detect.minAreaRatio << ",\n"
+         << "  \"model\": \"" << std::filesystem::path(options.model).generic_string() << "\",\n"
+         << "  \"mask_threshold\": " << options.maskThreshold << ",\n"
          << "  \"samples\": " << samples.size() << "\n"
          << "}\n";
 }
@@ -256,14 +302,34 @@ int main(int argc, char** argv)
         std::cout << "docscan " << docscan::version() << ": " << samples.size() << " images, " << options.threads
                   << " threads\n";
 
+        // One segmenter per thread (PageSegmenter is not thread-safe); load once here to fail early.
+        std::vector<Segmenter> segmenters(options.model.empty() ? 0 : options.threads);
+#ifdef DOCSCAN_HAVE_SEGMENTER
+        for (Segmenter& segmenter : segmenters)
+        {
+            if (!segmenter.loadFiles(options.model))
+            {
+                throw docscan::Error("--model: " + segmenter.error());
+            }
+        }
+        if (!segmenters.empty())
+        {
+            std::cout << "page segmenter: " << options.model << " (input " << segmenters[0].inputSize()
+                      << "), runs below confidence " << options.maskThreshold << "\n";
+        }
+#endif
+
         std::vector<Outcome> outcomes(samples.size());
         std::atomic<size_t> next{0};
         std::atomic<size_t> done{0};
+        std::atomic<unsigned> workerIds{0};
         std::mutex logMutex;
         const auto worker = [&] {
+            const unsigned id = workerIds++;
+            Segmenter* segmenter = segmenters.empty() ? nullptr : &segmenters[id];
             for (size_t i = next++; i < samples.size(); i = next++)
             {
-                outcomes[i] = evaluate(samples[i], options);
+                outcomes[i] = evaluate(samples[i], options, segmenter);
                 if (++done % 1000 == 0)
                 {
                     const std::lock_guard<std::mutex> lock(logMutex);
@@ -285,12 +351,18 @@ int main(int argc, char** argv)
 
         double jaccardSum = 0.0;
         size_t missing = 0;
+        size_t segmented = 0;
         for (const Outcome& outcome : outcomes)
         {
             jaccardSum += outcome.metrics.jaccard;
             missing += outcome.loaded ? 0 : 1;
+            segmented += outcome.segmented ? 1 : 0;
         }
         std::cout << "mean Jaccard index: " << (samples.empty() ? 0.0 : jaccardSum / samples.size()) << "\n";
+        if (!options.model.empty())
+        {
+            std::cout << "page segmenter ran on " << segmented << " / " << samples.size() << " images\n";
+        }
         if (missing > 0)
         {
             std::cout << "warning: " << missing << " images could not be read (scored 0)\n";

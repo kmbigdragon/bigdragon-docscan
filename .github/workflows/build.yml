@@ -1,7 +1,8 @@
 # Reusable build used by ci.yml and release.yml, so a release is built exactly like CI:
-#   - native: C++ core + CLI + bench, GoogleTest suite (Linux, system OpenCV)
-#   - wasm:   OpenCV + docscan for WebAssembly, TypeScript wrapper, JS tests, npm tarball,
-#             smoke test of the tarball in a fresh project -> artifact "package"
+#   - native: C++ core + CLI + bench + page segmenter (ncnn), GoogleTest suite (Linux, system OpenCV)
+#   - wasm:   OpenCV + docscan for WebAssembly, TypeScript wrapper, JS tests; ncnn + docscan-ml
+#             (models/pageseg) and its tests; both npm tarballs, smoke-tested together in a fresh
+#             project -> artifact "package"
 name: build
 
 on:
@@ -18,8 +19,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
       - name: Install Ninja and OpenCV
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build libopencv-dev
+
+      # ncnn (pinned in the script) for the page segmenter: docscan-bench/cli --model and its tests.
+      - name: Cache ncnn (native)
+        id: ncnn-native-cache
+        uses: actions/cache@v6
+        with:
+          path: third_party/ncnn/native
+          key: ncnn-native-${{ runner.os }}-${{ hashFiles('scripts/build-ncnn.mjs') }}
+
+      - name: Build ncnn (native)
+        if: steps.ncnn-native-cache.outputs.cache-hit != 'true'
+        run: npm run ncnn:native
 
       - name: Configure
         run: cmake --preset native-release
@@ -78,21 +95,42 @@ jobs:
         if: steps.opencv-cache.outputs.cache-hit != 'true'
         run: npm run opencv:wasm
 
+      - name: Cache ncnn for WebAssembly
+        id: ncnn-wasm-cache
+        uses: actions/cache@v6
+        with:
+          path: third_party/ncnn/wasm
+          key: ncnn-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('scripts/build-ncnn.mjs') }}
+
+      - name: Build ncnn for WebAssembly
+        if: steps.ncnn-wasm-cache.outputs.cache-hit != 'true'
+        run: npm run ncnn:wasm
+
       - name: Build docscan (wasm + TypeScript)
         run: npm run build
 
       - name: JS tests
         run: npm test
 
+      - name: Build docscan-ml (ncnn + model wasm + TypeScript)
+        run: npm run build:ml
+
+      - name: docscan-ml tests
+        run: npm run test:ml
+
       - name: Pack
         id: pack
-        run: echo "file=$(node scripts/release/pack.mjs)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "core=$(node scripts/release/pack.mjs)" >> "$GITHUB_OUTPUT"
+          echo "ml=$(node scripts/release/pack.mjs docscan-ml)" >> "$GITHUB_OUTPUT"
 
-      - name: Smoke-test the tarball in a fresh project
-        run: npm run release:smoke -- "${{ steps.pack.outputs.file }}"
+      - name: Smoke-test the tarballs in a fresh project
+        run: npm run release:smoke -- "${{ steps.pack.outputs.core }}" "${{ steps.pack.outputs.ml }}"
 
       - uses: actions/upload-artifact@v7
         with:
           name: package
-          path: ${{ steps.pack.outputs.file }}
+          path: |
+            ${{ steps.pack.outputs.core }}
+            ${{ steps.pack.outputs.ml }}
           if-no-files-found: error

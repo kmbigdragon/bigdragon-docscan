@@ -116,11 +116,50 @@ void readNumber(const val& object, const char* key, T& target)
                                        static_cast<double>(std::numeric_limits<T>::max())));
 }
 
+// { width, height, data: Uint8Array } with one byte per pixel (docscan-ml's PageMask).
+cv::Mat pageMaskFromJs(const val& mask)
+{
+    const char* const message =
+        "pageMask must be { width, height, data } with width * height bytes (e.g. from docscan-ml)";
+    if (!mask["width"].isNumber() || !mask["height"].isNumber())
+    {
+        throw docscan::Error(message);
+    }
+    const double cols = mask["width"].as<double>();
+    const double rows = mask["height"].as<double>();
+    const val data = mask["data"];
+    if (!(cols >= 1 && rows >= 1 && cols <= 4096 && rows <= 4096) || std::floor(cols) != cols ||
+        std::floor(rows) != rows || isMissing(data) ||
+        !(data.instanceof(val::global("Uint8Array")) || data.instanceof(val::global("Uint8ClampedArray"))) ||
+        data["length"].as<double>() != cols * rows)
+    {
+        throw docscan::Error(message);
+    }
+    cv::Mat result(static_cast<int>(rows), static_cast<int>(cols), CV_8UC1);
+    val(emscripten::typed_memory_view(result.total(), result.data)).call<void>("set", data);
+    return result;
+}
+
 docscan::DetectOptions detectOptionsFromJs(const val& options)
 {
     docscan::DetectOptions result;
     readNumber(options, "workingSize", result.workingSize);
     readNumber(options, "minAreaRatio", result.minAreaRatio);
+    if (!isMissing(options) && !isMissing(options["pageMask"]))
+    {
+        result.pageMask = pageMaskFromJs(options["pageMask"]);
+    }
+    return result;
+}
+
+// A detection given back by JavaScript (ScanOptions.detection): { found, corners[, confidence] }.
+docscan::DetectResult detectionFromJs(const val& detection)
+{
+    docscan::DetectResult result;
+    result.found = detection["found"].isTrue();
+    result.corners = quadFromJs(detection["corners"]);
+    readNumber(detection, "confidence", result.confidence);
+    result.usedPageMask = detection["usedPageMask"].isTrue();
     return result;
 }
 
@@ -166,6 +205,7 @@ val detectionToJs(const docscan::DetectResult& detection)
     result.set("found", detection.found);
     result.set("confidence", detection.confidence);
     result.set("corners", quadToJs(detection.corners));
+    result.set("usedPageMask", detection.usedPageMask);
     return result;
 }
 
@@ -222,6 +262,11 @@ std::string version()
     return docscan::version();
 }
 
+double pageMaskThreshold()
+{
+    return docscan::kPageMaskThreshold;
+}
+
 val detect(const val& image, const val& options)
 {
     return guarded([&] {
@@ -254,6 +299,10 @@ val scan(const val& image, const val& options)
         if (!isMissing(options))
         {
             scanOptions.detect = detectOptionsFromJs(options["detect"]);
+            if (!isMissing(options["detection"]))
+            {
+                scanOptions.detection = detectionFromJs(options["detection"]);
+            }
             scanOptions.warp = warpOptionsFromJs(options["warp"]);
             scanOptions.enhance = enhanceModeFromJs(options["enhance"]);
         }
@@ -271,6 +320,7 @@ val scan(const val& image, const val& options)
 EMSCRIPTEN_BINDINGS(docscan)
 {
     emscripten::function("version", &version);
+    emscripten::function("pageMaskThreshold", &pageMaskThreshold);
     emscripten::function("detect", &detect);
     emscripten::function("warp", &warp);
     emscripten::function("enhance", &enhance);

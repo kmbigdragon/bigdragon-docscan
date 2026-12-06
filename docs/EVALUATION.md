@@ -130,6 +130,32 @@ Lỗi còn lại, theo phân tích các frame tệ nhất (`--worst`):
 - **Nền 4**: đã tìm thấy nhưng chỉ 34 % frame có JI ≥ 0.95, góc chưa chính xác. Hướng thử tiếp: tinh chỉnh
   góc ở độ phân giải gốc.
 
+### Kết quả với docscan-ml (2026-12-06, tập `test`, 19 870 frame)
+
+docscan-ml (model phân đoạn trang, [ML.md](ML.md)) chạy theo cascade: chỉ khi confidence của bộ cổ điển < 0.7.
+
+| Phiên bản | Nền 1 | Nền 2 | Nền 3 | Nền 4 | Nền 5 | Tổng | JI ≥ 0.95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| v2: cổ điển | 0.9772 | 0.9631 | 0.9726 | 0.7658 | 0.3313 | 0.8707 [0.839, 0.898] | 76.6 % |
+| v3: v2 + docscan-ml, τ = 0.7 (model chạy trên 25.6 % frame) | 0.9774 | 0.9708 | 0.9738 | 0.9706 | 0.5899 | 0.9339 [0.915, 0.949] | 87.3 % |
+| v3, luôn chạy model | 0.9870 | 0.9808 | 0.9889 | 0.9732 | 0.5921 | 0.9430 [0.924, 0.958] | 88.6 % |
+
+Ghép cặp v3 (τ = 0.7) với v2: ΔJI = **+0.063 [0.046, 0.083]**, cải thiện có ý nghĩa; 3 662 frame tốt lên,
+446 kém đi hơn 0.01. Thời gian detect p50/p95 (native, 16 luồng): 18.2/28.3 ms → 19.8/71.2 ms.
+
+Nhật ký thí nghiệm (đo trên `dev`, 1/5 số frame; model được chọn theo IoU mask trên `dev`, 1/10 số frame):
+
+3. **Giả thuyết**: chỉ cần chạy model khi bộ cổ điển không chắc chắn. **Kết quả**: ở τ = 0.7, 99.2 % frame có
+   confidence ≥ τ đã đúng (JI ≥ 0.95), còn dưới τ chỉ 10 %. Cascade τ = 0.7 đạt JI 0.929, luôn chạy đạt 0.938,
+   bộ cổ điển 0.864. Chọn 0.7: được ~90 % mức cải thiện mà chỉ chạy model trên 1/4 số frame.
+4. **Giả thuyết**: ở nền 5, bút và dây cáp cắt một góc khỏi mask, làm tứ giác dựng từ mask bị méo và bị loại.
+   **Kết quả**: thêm hình chữ nhật bao nhỏ nhất của mask làm phương án dự phòng: JI 0.9287 → 0.9294, tỷ lệ
+   JI ≥ 0.95 giữ nguyên. Thêm nó như một ứng viên thường xuyên (không chỉ dự phòng) cho 0.9318, nhưng tỷ lệ
+   JI ≥ 0.95 giảm 0.5 điểm, nên không chọn.
+5. **Giả thuyết**: điểm khi có mask cao hơn điểm cổ điển, nên confidence của cascade lẫn hai thang.
+   **Kết quả**: AUROC của confidence trên `dev` chỉ 0.80. Trừ 0.15 vào điểm có mask: 0.99 (`dev`), và trên
+   `test` 0.74 → 0.97, với 97.5 % frame có confidence ≥ 0.7 là đúng.
+
 ## 6. Còn CamScanner và các app thương mại?
 
 CamScanner, Adobe Scan, Microsoft Lens **không công bố chỉ số đo được** trên bộ dữ liệu chuẩn nào.
@@ -148,7 +174,7 @@ thì phải tự đo trên cùng dữ liệu:
 | --- | --- | --- |
 | Đề xuất cạnh bằng đường thẳng Hough / LSD, xếp hạng tứ giác theo đặc trưng cạnh + màu | Tropin et al., *Advanced Hough-based method for on-device document localization*, Computer Optics 2021: tốt nhất trên MIDV-500, nhì trên SmartDoc, chạy trên điện thoại | Giữ được góc bị che hoặc nằm ngoài khung |
 | Xếp hạng ứng viên bằng độ tương phản màu trong/ngoài tứ giác (khoảng cách χ² histogram) | Tropin et al., *Approach for Document Detection by Contours and Contrasts*, ICPR 2020 | Thay đổi nhỏ trên pipeline cổ điển hiện tại |
-| Phân đoạn trang bằng mạng tích chập rồi khớp tứ giác | HU-PageScan, IET Image Processing 2020: JI 0.9923 | Cần dữ liệu huấn luyện ngoài SmartDoc |
+| Phân đoạn trang bằng mạng tích chập rồi khớp tứ giác | HU-PageScan, IET Image Processing 2020: JI 0.9923 | **Đã làm**: docscan-ml (v3). Bước tiếp: fine-tune bằng ảnh thật ([ML.md](ML.md) mục 6) |
 | Hồi quy trực tiếp góc + cạnh bằng CNN nhẹ | LDRNet, 2022: JI 0.9849, rất nhanh | Có thể chạy qua `cv::dnn` (ONNX) |
 | Tinh chỉnh góc ở độ phân giải gốc | Hiện góc tìm trên ảnh 640px rồi phóng lên | Cải thiện sai số góc, ít tốn kém |
 
