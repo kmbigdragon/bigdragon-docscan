@@ -4,9 +4,10 @@
 // only the file name.
 //   node scripts/release/check-dist.mjs [docscan|docscan-ml]   (default: docscan)
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { repoRoot } from '../lib/toolchain.mjs';
 import { PACKAGES, readManifest, rootVersion } from './packages.mjs';
 
 const name = process.argv[2] ?? 'docscan';
@@ -19,6 +20,12 @@ if (!pkg) fail(`unknown package; expected one of ${Object.keys(PACKAGES).join(',
 
 for (const file of pkg.files) {
   if (!existsSync(join(pkg.dir, file))) fail(`${file} is missing - run \`${pkg.build}\` first.`);
+}
+
+// npm ships the LICENSE file of the package directory: each package carries the repository's.
+const licensePath = join(pkg.dir, 'LICENSE');
+if (!existsSync(licensePath) || readFileSync(licensePath, 'utf8') !== readFileSync(join(repoRoot, 'LICENSE'), 'utf8')) {
+  fail(`${licensePath} is missing or differs from the repository LICENSE - copy it from the root.`);
 }
 
 // All packages carry the root version, and it is compiled into each wasm module from the root

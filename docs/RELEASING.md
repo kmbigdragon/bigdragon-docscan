@@ -67,7 +67,8 @@ Workflow Release lần lượt:
 
 Hai lớp bảo vệ để không phát hành nhầm:
 
-- `prepack` (`scripts/release/check-dist.mjs`, của cả hai gói) từ chối `npm pack` khi chưa build `dist/`, hoặc khi `dist/` được build cho một version khác.
+- `prepack` (`scripts/release/check-dist.mjs`, của cả hai gói) từ chối `npm pack` khi chưa build `dist/`, khi `dist/` được build cho một version khác,
+  hoặc khi `packages/docscan-ml/LICENSE` thiếu hay khác `LICENSE` ở thư mục gốc (npm lấy LICENSE trong thư mục của từng gói).
 - `scripts/release/check-tag.mjs` từ chối tag không khớp version.
 
 ### Kiểm tra trên máy trước khi tag (khuyến nghị)
@@ -126,6 +127,5 @@ dự án), nếu không cả `npm install` lẫn `npm ci` đều báo `EALLOWREM
 
 ## Việc nên làm thêm
 
-- Thêm file `LICENSE`: `package.json` khai báo MIT nhưng repo chưa có văn bản giấy phép (cần tên chủ bản quyền).
 - Nếu sau này muốn `npm install docscan` từ npm registry: đổi tên gói (tên `docscan` có thể đã bị dùng,
   nên đặt tên dạng `@ten-ban/docscan`), thêm secret `NPM_TOKEN`, và thêm bước `npm publish --provenance` vào `release.yml`.
