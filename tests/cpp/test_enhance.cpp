@@ -64,6 +64,53 @@ TEST(Enhance, MagicColorRemovesShadow)
     EXPECT_LT(gray.at<uchar>(40, 150), 80);
 }
 
+// The shadowed page with content larger than a stroke: a black bar, a dark "hair" disc and a navy
+// band, the kind of areas magic color used to hollow out (white inside, dark border).
+cv::Mat pageWithLargeContent()
+{
+    cv::Mat page = shadowedPage();
+    cv::rectangle(page, {20, 300, 260, 60}, cv::Scalar::all(25), cv::FILLED);
+    cv::circle(page, {80, 120}, 45, cv::Scalar(30, 32, 40), cv::FILLED);
+    cv::rectangle(page, {150, 90, 130, 70}, cv::Scalar(120, 50, 25), cv::FILLED);
+    return page;
+}
+
+TEST(Enhance, MagicColorKeepsLargeDarkAreasDark)
+{
+    const cv::Mat magic = enhanceDocument(pageWithLargeContent(), EnhanceMode::MagicColor);
+    cv::Mat gray;
+    cv::cvtColor(magic, gray, cv::COLOR_BGR2GRAY);
+
+    // Dark all the way through: no white streak inside the bar or the disc.
+    double maxValue = 0;
+    cv::minMaxLoc(gray(cv::Rect(30, 310, 240, 40)), nullptr, &maxValue);
+    EXPECT_LT(maxValue, 80.0);
+    cv::minMaxLoc(gray(cv::Rect(55, 95, 50, 50)), nullptr, &maxValue);
+    EXPECT_LT(maxValue, 80.0);
+
+    // The navy band stays blue instead of fading to white.
+    const cv::Scalar navy = cv::mean(magic(cv::Rect(170, 105, 90, 40)));
+    EXPECT_GT(navy[0], navy[2] + 60.0);
+    EXPECT_LT(navy[2], 80.0);
+
+    // The paper around them is still flattened to white.
+    double minValue = 0;
+    cv::minMaxLoc(gray(cv::Rect(0, 0, gray.cols, 25)), &minValue);
+    EXPECT_GT(minValue, 235.0);
+}
+
+TEST(Enhance, TinyImages)
+{
+    for (const cv::Size size : {cv::Size(1, 1), cv::Size(3, 2), cv::Size(600, 1), cv::Size(1, 600)})
+    {
+        const cv::Mat image(size, CV_8UC3, cv::Scalar(200, 180, 160));
+        for (const EnhanceMode mode : {EnhanceMode::None, EnhanceMode::Gray, EnhanceMode::BlackWhite, EnhanceMode::MagicColor})
+        {
+            EXPECT_EQ(enhanceDocument(image, mode).size(), size);
+        }
+    }
+}
+
 TEST(Enhance, ParseMode)
 {
     EXPECT_EQ(parseEnhanceMode("none"), EnhanceMode::None);

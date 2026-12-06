@@ -222,6 +222,9 @@ Next.js (chưa kiểm chứng): chỉ gọi docscan ở client (`'use client'`, 
    `INTER_AREA` khi giảm mạnh để tránh răng cưa, rồi `warpPerspective`.
 3. **Enhance** (`enhance.cpp`): ước lượng nền giấy (dilate + median trên ảnh nhỏ) rồi chia nền để xoá
    bóng đổ; `bw` = adaptive threshold, `magic` = làm phẳng từng kênh màu + tăng tương phản quanh màu trắng.
+   Với `magic`, chỗ nào bị nội dung lớn hơn nét chữ che (ảnh, tóc, mảng đen, dải màu), tức là quá tối hoặc
+   quá đậm màu so với giấy, thì màu giấy được nội suy từ giấy xung quanh (push-pull trên kim tự tháp ảnh)
+   thay vì lấy từ chính vùng đó, nên vùng tối không bị chia cho chính nó mà hoá trắng.
 
 ## Đánh giá định lượng
 
