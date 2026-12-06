@@ -21,8 +21,13 @@ const scan = scanner.enhance(page, 'magic');                     // 'none' | 'gr
 Mỗi bản phát hành trên [GitHub Releases](https://github.com/kmbigdragon/bigdragon-docscan/releases) có sẵn tarball npm:
 
 ```bash
+echo "allow-remote=root" >> .npmrc   # chỉ với npm ≥ 12, một lần cho mỗi dự án
 npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v1.0.1/docscan-1.0.1.tgz
 ```
+
+Từ npm 12, `npm install` mặc định từ chối dependency là URL (lỗi `EALLOWREMOTE`). Dòng `allow-remote=root` trong
+`.npmrc` chỉ cho phép những URL ghi trực tiếp trong `package.json` của dự án, nên các lần `npm install` sau cũng
+chạy được. pnpm không cần bước này.
 
 Tuỳ chọn: **docscan-ml** (≈ 0.5 MB wasm, brotli) là model phân đoạn trang cho ảnh khó: bàn bừa bộn, viền trang
 bị che, giấy trắng trên nền sáng. Nó chỉ chạy khi bộ phát hiện cổ điển không chắc chắn, và có thể tải sau

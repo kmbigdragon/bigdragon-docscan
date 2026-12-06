@@ -93,6 +93,7 @@ Hãy sửa lỗi rồi phát hành `0.2.1`.
 
 ```bash
 # trực tiếp từ GitHub Release (repo public, không cần đăng nhập)
+echo "allow-remote=root" >> .npmrc   # npm ≥ 12 mặc định từ chối dependency là URL (EALLOWREMOTE)
 npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v0.2.0/docscan-0.2.0.tgz
 
 # hoặc tải về, kiểm tra checksum rồi cài file cục bộ
@@ -104,7 +105,8 @@ npm install ./docscan-0.2.0.tgz
 Trong `package.json` của dự án dùng thư viện, dependency sẽ có dạng
 `"docscan": "https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v0.2.0/docscan-0.2.0.tgz"`.
 Để nâng cấp, đổi URL sang tag mới. `package-lock.json` ghi lại integrity hash của tarball, nên các lần cài sau
-được xác minh tự động.
+được xác minh tự động. Với npm ≥ 12, `allow-remote=root` phải nằm trong `.npmrc` của dự án đó (commit cùng
+dự án), nếu không cả `npm install` lẫn `npm ci` đều báo `EALLOWREMOTE`. pnpm không cần cài đặt này.
 
 ## Bảo trì pipeline
 
