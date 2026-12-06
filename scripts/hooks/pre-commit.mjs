@@ -75,11 +75,11 @@ if (touches(/^(js\/|bindings\/wasm\/|tests\/js\/)/)) {
   }
 }
 
-// 4b. docscan-ml: rebuild its wasm when the segmenter, its binding, the model or the wrapper
-// changed, then its tests.
+// 4b. docscan-ml: rebuild its wasm when the segmenter, its binding, the model, the wrapper or its
+// package.json (the version is compiled in: `npm version` bumps it) changed, then its tests.
 if (touches(/^(packages\/docscan-ml\/|bindings\/wasm-ml\/|segmenter\/|models\/pageseg\/)/)) {
   if (exists('packages/docscan-ml/dist/wasm/docscan-ml.wasm') && exists('third_party/ncnn/wasm')) {
-    if (touches(/^(packages\/docscan-ml\/(src\/|tsconfig\.json$)|bindings\/wasm-ml\/|segmenter\/|models\/pageseg\/)/)) {
+    if (touches(/^(packages\/docscan-ml\/(src\/|tsconfig\.json$|package\.json$)|bindings\/wasm-ml\/|segmenter\/|models\/pageseg\/)/)) {
       run('docscan-ml build', 'npm run build:ml');
     }
     run('docscan-ml tests', 'npm run test:ml');
