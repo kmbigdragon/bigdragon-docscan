@@ -30,3 +30,6 @@ __pycache__/
 
 # Tarballs from `npm run release:pack` (CI builds and attaches its own)
 /*.tgz
+
+# Course report (LaTeX, local only)
+/docs/report/
