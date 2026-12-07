@@ -282,7 +282,7 @@ Phần `dev` (mỗi 5 frame lấy 1) dùng để chọn checkpoint, τ và độ
 | Model chạy trên | 0 % | 25.6 % | 100 % |
 | Thời gian detect p50 / p95 (native, một luồng) | 8.8 / 13.3 ms | 9.4 / 20.8 ms | 15.7 / 21.9 ms |
 
-So ghép cặp với bộ cổ điển (v1.0.2): cascade ΔJI = +0.063 [0.046, 0.083], cải thiện có ý nghĩa. Thời gian đã
+So ghép cặp với bộ cổ điển: cascade ΔJI = +0.0625 [0.046, 0.082], cải thiện có ý nghĩa. Thời gian đã
 gồm phân đoạn. Cascade gần như không đổi p50 so với bộ cổ điển, vì 3/4 số ảnh không chạy model. Từ v1.0.3, lượt
 có mask dùng lại phân tích cạnh của lượt đầu, nên ảnh khó chỉ tốn thêm model và bước chấm điểm mask: ở nền 5
 (model chạy trên 99 % frame) cascade mất 19.5 ms, bằng chế độ luôn chạy model (19.2 ms); v1.0.2 mất 35.2 ms.
