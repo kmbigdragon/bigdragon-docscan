@@ -60,13 +60,19 @@ export class DocScanner {
       return this.#module.detect(image, detectOptions);
     }
     const threshold = segmenterThreshold ?? this.pageMaskThreshold;
-    if (threshold <= 1) {
-      const first = this.#module.detect(image, detectOptions);
+    if (threshold > 1) {
+      return this.#module.detect(image, { ...detectOptions, pageMask: segmenter.segment(image) });
+    }
+    // The edge analysis runs once: an uncertain first answer only gets the mask's candidates added.
+    const first = this.#module.detectFirst(image, detectOptions);
+    try {
       if (first.found && first.confidence >= threshold) {
         return first;
       }
+      return this.#module.detectWithPageMask(segmenter.segment(image));
+    } finally {
+      this.#module.releaseDetection();
     }
-    return this.#module.detect(image, { ...detectOptions, pageMask: segmenter.segment(image) });
   }
 
   /** Cuts out the quad and removes the perspective. */

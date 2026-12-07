@@ -69,6 +69,53 @@ TEST(Detect, FindsDocumentInPerspective)
     expectCornersNear(result.corners, truth);
 }
 
+TEST(Detect, EdgeCornersSitOnTheOutline)
+{
+    // The contours of the thickened edge maps lie about a working pixel (here 2 input pixels)
+    // outside the page; snapping the winner onto the thin edges removes that bias.
+    const Quad truth = {cv::Point2f(180, 120), cv::Point2f(1020, 160), cv::Point2f(1100, 840),
+                        cv::Point2f(120, 780)};
+    const cv::Mat image = test::renderDocument({1280, 960}, truth);
+
+    const DetectResult result = detectDocument(image);
+
+    ASSERT_TRUE(result.found);
+    double meanError = 0.0;
+    for (size_t i = 0; i < 4; ++i)
+    {
+        meanError += cv::norm(result.corners[i] - truth[i]) / 4.0;
+    }
+    EXPECT_LT(meanError, 1.5);
+    EXPECT_LT(quadArea(result.corners), 1.01 * quadArea(truth)) << "outline larger than the page";
+}
+
+TEST(Detect, DocumentDetectorGivesTheSameResultsAsDetectDocument)
+{
+    const Quad page = {cv::Point2f(760, 260), cv::Point2f(1160, 280), cv::Point2f(1140, 820),
+                       cv::Point2f(740, 800)};
+    cv::Mat image = test::renderDocument({1280, 960}, page, cv::Scalar(215, 215, 215), cv::Scalar(190, 192, 195));
+    cv::rectangle(image, cv::Rect(60, 120, 600, 720), cv::Scalar(30, 30, 35), cv::FILLED);
+    DetectOptions withMask;
+    withMask.pageMask = test::renderPageMask(image.size(), page, 256, 4.f);
+
+    const DocumentDetector detector(image);
+    const DetectResult first = detector.result();
+    const DetectResult second = detector.resultWithPageMask(withMask.pageMask);
+    const DetectResult expectedFirst = detectDocument(image);
+    const DetectResult expectedSecond = detectDocument(image, withMask);
+
+    EXPECT_EQ(first.found, expectedFirst.found);
+    EXPECT_EQ(first.corners, expectedFirst.corners);
+    EXPECT_EQ(first.confidence, expectedFirst.confidence);
+    EXPECT_FALSE(first.usedPageMask);
+    EXPECT_EQ(second.found, expectedSecond.found);
+    EXPECT_EQ(second.corners, expectedSecond.corners);
+    EXPECT_EQ(second.confidence, expectedSecond.confidence);
+    EXPECT_TRUE(second.usedPageMask);
+    expectCornersNear(second.corners, page);
+    EXPECT_EQ(detector.result().corners, first.corners) << "adding a mask must not change the edge pass";
+}
+
 TEST(Detect, FindsRotatedCardWithRoundedCorners)
 {
     Quad truth;

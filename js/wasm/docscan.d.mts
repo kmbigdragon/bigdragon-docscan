@@ -18,6 +18,12 @@ export interface DocScanModule {
   version(): string;
   pageMaskThreshold(): number;
   detect(image: ImageLike, options: DetectOptions): DetectResult;
+  /** Cascade, step 1: detects and keeps the edge analysis for detectWithPageMask(). */
+  detectFirst(image: ImageLike, options: DetectOptions): DetectResult;
+  /** Cascade, step 2: adds a page mask to the kept analysis. */
+  detectWithPageMask(pageMask: NonNullable<DetectOptions['pageMask']>): DetectResult;
+  /** Frees what detectFirst() kept. */
+  releaseDetection(): void;
   warp(image: ImageLike, corners: Quad, options: WarpOptions): RgbaImage;
   enhance(image: ImageLike, mode: EnhanceMode): RgbaImage;
   scan(image: ImageLike, options: ScanOptions): ScanResult;

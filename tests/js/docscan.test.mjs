@@ -202,6 +202,27 @@ test('the segmenter only runs when the classical result is uncertain', () => {
   assertCornersNear(fixed.corners, target, 4);
 });
 
+test('the cascade gives what a detection with the same mask gives', () => {
+  // The second pass reuses the first pass's edge analysis instead of detecting again.
+  const { photo: cluttered, target } = clutteredPhoto();
+  const mask = renderPageMask(640, 480, target);
+  const cascade = scanner.detect(cluttered, { segmenter: fakeSegmenter(mask), segmenterThreshold: 0.99 });
+  const direct = scanner.detect(cluttered, { pageMask: mask });
+  assert.deepEqual(cascade, direct);
+});
+
+test('a failing segmenter leaves the scanner usable', () => {
+  const broken = {
+    segment() {
+      throw new Error('model failed');
+    },
+  };
+  assert.throws(() => scanner.detect(photo, { segmenter: broken, segmenterThreshold: 0.99 }), /model failed/);
+  const result = scanner.detect(photo);
+  assert.equal(result.found, true);
+  assertCornersNear(result.corners, page, 4);
+});
+
 test('scan with a segmenter detects once, then warps that detection', () => {
   const segmenter = fakeSegmenter(renderPageMask(800, 600, page));
   const { detection, image } = scanner.scan(photo, {

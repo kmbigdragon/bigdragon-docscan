@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace
@@ -275,6 +276,37 @@ val detect(const val& image, const val& options)
     });
 }
 
+// The segmentation cascade runs in js/index.ts, because the model lives in another module
+// (docscan-ml). detectFirst() keeps the edge analysis of the photo, so that detectWithPageMask()
+// only adds the model's candidates instead of starting over. releaseDetection() frees it; index.ts
+// calls it in a `finally`. One detection at a time per module instance (calls are synchronous).
+std::optional<docscan::DocumentDetector> pendingDetection;
+
+val detectFirst(const val& image, const val& options)
+{
+    return guarded([&] {
+        pendingDetection.reset();
+        pendingDetection.emplace(bgrFromJs(image), detectOptionsFromJs(options));
+        return detectionToJs(pendingDetection->result());
+    });
+}
+
+val detectWithPageMask(const val& pageMask)
+{
+    return guarded([&] {
+        if (!pendingDetection)
+        {
+            throw docscan::Error("detectWithPageMask: no detection in progress (call detectFirst first)");
+        }
+        return detectionToJs(pendingDetection->resultWithPageMask(pageMaskFromJs(pageMask)));
+    });
+}
+
+void releaseDetection()
+{
+    pendingDetection.reset();
+}
+
 val warp(const val& image, const val& corners, const val& options)
 {
     return guarded([&] {
@@ -322,6 +354,9 @@ EMSCRIPTEN_BINDINGS(docscan)
     emscripten::function("version", &version);
     emscripten::function("pageMaskThreshold", &pageMaskThreshold);
     emscripten::function("detect", &detect);
+    emscripten::function("detectFirst", &detectFirst);
+    emscripten::function("detectWithPageMask", &detectWithPageMask);
+    emscripten::function("releaseDetection", &releaseDetection);
     emscripten::function("warp", &warp);
     emscripten::function("enhance", &enhance);
     emscripten::function("scan", &scan);

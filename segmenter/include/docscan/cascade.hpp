@@ -20,8 +20,9 @@ struct CascadeInfo
     cv::Mat mask;                    ///< its output, when it ran
 };
 
-/// detectDocument(), then - only when the result is uncertain - detectDocument() again with the
-/// segmentation mask. A threshold above 1 always runs the model (and skips the first pass).
+/// detectDocument(), then - only when the result is uncertain - the same detection with the
+/// segmentation mask added, reusing the edge analysis of the first pass (DocumentDetector).
+/// A threshold above 1 always runs the model (and skips the uncertain first answer).
 DetectResult detectDocumentCascade(const cv::Mat& image, const DetectOptions& options, PageSegmenter& segmenter,
                                    double threshold = kPageMaskThreshold, CascadeInfo* info = nullptr);
 

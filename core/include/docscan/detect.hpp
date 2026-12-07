@@ -2,6 +2,8 @@
 
 #include "docscan/types.hpp"
 
+#include <memory>
+
 namespace docscan
 {
 
@@ -44,6 +46,29 @@ struct DetectResult
 
 /// Finds the most likely document or card outline in a photo.
 DetectResult detectDocument(const cv::Mat& image, const DetectOptions& options = {});
+
+/// detectDocument() in two steps, for the segmentation cascade. The constructor does the costly
+/// part once (resize, edge maps, edge-based candidates); result() ranks those candidates, and
+/// resultWithPageMask() adds a page mask's candidates and ranks again without redoing the edge
+/// analysis. Both give exactly what detectDocument() gives for the same options and mask.
+/// Throws docscan::Error like detectDocument(). A moved-from detector must not be used.
+class DocumentDetector
+{
+public:
+    explicit DocumentDetector(const cv::Mat& image, const DetectOptions& options = {});
+    ~DocumentDetector();
+    DocumentDetector(DocumentDetector&&) noexcept;
+    DocumentDetector& operator=(DocumentDetector&&) noexcept;
+
+    /// The result for the constructor's options (with DetectOptions::pageMask when it was set).
+    DetectResult result() const;
+    /// The result with `pageMask` (see DetectOptions::pageMask); an empty mask gives result().
+    DetectResult resultWithPageMask(const cv::Mat& pageMask) const;
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
 
 /// Whether a result without a page mask is uncertain enough to run the segmentation model and
 /// detect again with its mask (the cascade used by docscan-ml).

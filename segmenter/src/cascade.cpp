@@ -37,25 +37,26 @@ cv::Mat segmentPage(PageSegmenter& segmenter, const cv::Mat& image)
 DetectResult detectDocumentCascade(const cv::Mat& image, const DetectOptions& options, PageSegmenter& segmenter,
                                    double threshold, CascadeInfo* info)
 {
+    // The edge analysis runs once: an uncertain first pass only adds the mask's candidates.
+    const DocumentDetector detector(image, options);
     if (threshold <= 1.0)
     {
-        const DetectResult first = detectDocument(image, options);
+        const DetectResult first = detector.result();
         if (!needsPageMask(first, threshold))
         {
             return first;
         }
     }
     const auto start = std::chrono::steady_clock::now();
-    DetectOptions withMask = options;
-    withMask.pageMask = segmentPage(segmenter, image);
+    const cv::Mat mask = segmentPage(segmenter, image);
     const auto end = std::chrono::steady_clock::now();
     if (info != nullptr)
     {
         info->segmented = true;
         info->segmentMilliseconds = std::chrono::duration<double, std::milli>(end - start).count();
-        info->mask = withMask.pageMask;
+        info->mask = mask;
     }
-    return detectDocument(image, withMask);
+    return detector.resultWithPageMask(mask);
 }
 
 } // namespace docscan

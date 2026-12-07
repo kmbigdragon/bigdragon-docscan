@@ -14,12 +14,16 @@
 //   1. downscale, grayscale, morphological closing to erase text inside the page
 //   2. build several binary maps (strong / weak Canny edges, Otsu mask)
 //   3. for the largest contours of each map: convex hull -> 4-vertex polygon -> line-fit refinement
-//   4. keep quads that are big, roughly rectangular and lie on real edges; return the best one
+//   4. keep quads that are big, roughly rectangular and lie on real edges; return the best one,
+//      its sides snapped onto the thin (1-pixel) edges: the contours of the thickened maps lie
+//      about a pixel outside the true outline
 //
 // With a page mask from the segmentation model (DetectOptions::pageMask, docscan-ml):
 //   5. fit a quad to the mask's largest region and snap each side to nearby image edges
 //      (the model says *where* the page is, the edges say *exactly* where its sides are)
 //   6. rank every candidate by its overlap with the mask instead of its size
+//
+// DocumentDetector keeps steps 1-3, so the cascade adds a mask (5-6) without redoing them.
 //
 // Extension points (see README "Roadmap"): sub-pixel refinement at full resolution, Hough-line
 // based detection for partly hidden corners.
@@ -33,6 +37,7 @@ constexpr size_t kMaxContoursPerMap = 5; // only the largest contours can be the
 constexpr double kMaxCornerCosine = 0.6; // reject quads with angles outside ~53..127 degrees
 constexpr double kMinEdgeSupport = 0.5;  // share of the outline that must lie on edge pixels
 constexpr double kSnapRadius = 0.02;     // how far (x longest side) mask sides look for image edges
+constexpr double kEdgeSnapRadius = 3.0;  // how far (working-size pixels) edge-based sides look for thin edges
 // Scores with a page mask run higher than without one: a quad that is only partly right still
 // overlaps the mask well. Subtracting this puts them on the classical scale, so a confidence above
 // kPageMaskThreshold means "probably right" with or without the mask. Fitted on the SmartDoc dev
@@ -55,6 +60,7 @@ struct Candidate
     double cosine = 0.0;  // maxCornerCosine: 0 for a rectangle
     double area = 0.0;    // in working-size pixels
     double score = 0.0;
+    bool onThinEdges = false; // sides already snapped onto the 1-pixel edges (mask candidates)
 };
 
 // The page mask at the working size.
@@ -465,7 +471,9 @@ void maskCandidates(const MaskEvidence& mask, const EdgeMaps& maps, double minAr
         {
             return false;
         }
-        candidates.push_back(describe(quad, maps.evidence));
+        Candidate candidate = describe(quad, maps.evidence);
+        candidate.onThinEdges = true;
+        candidates.push_back(candidate);
         return true;
     };
 
@@ -487,7 +495,86 @@ void maskCandidates(const MaskEvidence& mask, const EdgeMaps& maps, double minAr
 
 } // namespace
 
-DetectResult detectDocument(const cv::Mat& image, const DetectOptions& options)
+// What the edge analysis of one photo leaves for ranking: steps 1-3 of the pipeline.
+struct DocumentDetector::State
+{
+    cv::Size imageSize;
+    double scale = 1.0;   // working size / input size
+    cv::Size workingSize;
+    double minArea = 0.0; // in working-size pixels
+    EdgeMaps maps;
+    std::vector<Candidate> candidates; // edge-based, unranked
+    std::optional<MaskEvidence> mask;  // DetectOptions::pageMask
+
+    DetectResult rank(const std::optional<MaskEvidence>& pageMask) const;
+};
+
+DetectResult DocumentDetector::State::rank(const std::optional<MaskEvidence>& pageMask) const
+{
+    std::vector<Candidate> all = candidates;
+    if (pageMask)
+    {
+        maskCandidates(*pageMask, maps, minArea, all);
+    }
+
+    // Prefer outlines that lie on real edges and are close to rectangular. Without a mask, larger
+    // outlines win (the document is usually the main subject); with a mask, the outline that
+    // covers the same region as the mask wins.
+    const double imageArea = static_cast<double>(workingSize.area());
+    for (Candidate& candidate : all)
+    {
+        if (pageMask)
+        {
+            candidate.score = 0.3 * candidate.support + 0.2 * (1.0 - candidate.cosine) +
+                              0.5 * maskOverlap(candidate.quad, *pageMask);
+        }
+        else
+        {
+            const double sizeScore = std::min(1.0, candidate.area / (0.5 * imageArea));
+            candidate.score = 0.5 * candidate.support + 0.25 * (1.0 - candidate.cosine) + 0.25 * sizeScore;
+        }
+    }
+
+    DetectResult result;
+    result.corners = fullFrameQuad(imageSize);
+    result.usedPageMask = pageMask.has_value();
+    const auto best = std::max_element(all.begin(), all.end(), [](const Candidate& a, const Candidate& b) {
+        return a.score < b.score;
+    });
+    if (best == all.end())
+    {
+        return result;
+    }
+
+    // Edge-based outlines follow the outer border of the dilated edges, about a pixel too far out:
+    // move each side of the winner onto the thin edge next to it. Sides without one keep their place.
+    Quad corners = best->quad;
+    if (!best->onThinEdges)
+    {
+        const Quad snapped = snapToEdges(corners, maps.thin, kEdgeSnapRadius);
+        if (isPlausible(snapped, minArea))
+        {
+            corners = snapped;
+        }
+    }
+
+    result.found = true;
+    result.confidence = std::clamp(best->score - (pageMask ? kMaskScoreOffset : 0.0), 0.0, 1.0);
+    const float maxX = static_cast<float>(imageSize.width - 1);
+    const float maxY = static_cast<float>(imageSize.height - 1);
+    const float inverseScale = static_cast<float>(1.0 / scale);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        // Undo the resize (pixel centres: x_small = (x + 0.5) * scale - 0.5).
+        const cv::Point2f point = (corners[i] + cv::Point2f(0.5f, 0.5f)) * inverseScale -
+                                  cv::Point2f(0.5f, 0.5f);
+        result.corners[i] = {std::clamp(point.x, 0.f, maxX), std::clamp(point.y, 0.f, maxY)};
+    }
+    return result;
+}
+
+DocumentDetector::DocumentDetector(const cv::Mat& image, const DetectOptions& options)
+    : state_(std::make_unique<State>())
 {
     detail::requireImage(image, "detectDocument");
     if (options.workingSize < 64)
@@ -499,73 +586,49 @@ DetectResult detectDocument(const cv::Mat& image, const DetectOptions& options)
         throw Error("detectDocument: minAreaRatio must be in [0, 1)");
     }
 
-    const double scale = detail::downscaleFactor(image.size(), options.workingSize);
+    State& state = *state_;
+    state.imageSize = image.size();
+    state.scale = detail::downscaleFactor(image.size(), options.workingSize);
     cv::Mat small = image;
-    if (scale < 1.0)
+    if (state.scale < 1.0)
     {
-        cv::resize(image, small, cv::Size(), scale, scale, cv::INTER_AREA);
+        cv::resize(image, small, cv::Size(), state.scale, state.scale, cv::INTER_AREA);
     }
-    std::optional<MaskEvidence> mask;
+    state.workingSize = small.size();
     if (!options.pageMask.empty())
     {
-        mask = prepareMask(options.pageMask, small.size());
+        state.mask = prepareMask(options.pageMask, small.size());
     }
 
-    const EdgeMaps maps = buildEdgeMaps(small);
-    const double minArea = options.minAreaRatio * static_cast<double>(small.total());
-    std::vector<Candidate> candidates;
-    for (const cv::Mat& source : maps.sources)
+    state.maps = buildEdgeMaps(small);
+    state.minArea = options.minAreaRatio * static_cast<double>(small.total());
+    for (const cv::Mat& source : state.maps.sources)
     {
-        collectCandidates(source, maps.evidence, minArea, candidates);
+        collectCandidates(source, state.maps.evidence, state.minArea, state.candidates);
     }
-    if (mask)
-    {
-        maskCandidates(*mask, maps, minArea, candidates);
-    }
+}
 
-    // Prefer outlines that lie on real edges and are close to rectangular. Without a mask, larger
-    // outlines win (the document is usually the main subject); with a mask, the outline that
-    // covers the same region as the mask wins.
-    const double imageArea = static_cast<double>(small.total());
-    for (Candidate& candidate : candidates)
-    {
-        if (mask)
-        {
-            candidate.score = 0.3 * candidate.support + 0.2 * (1.0 - candidate.cosine) +
-                              0.5 * maskOverlap(candidate.quad, *mask);
-        }
-        else
-        {
-            const double sizeScore = std::min(1.0, candidate.area / (0.5 * imageArea));
-            candidate.score = 0.5 * candidate.support + 0.25 * (1.0 - candidate.cosine) + 0.25 * sizeScore;
-        }
-    }
+DocumentDetector::~DocumentDetector() = default;
+DocumentDetector::DocumentDetector(DocumentDetector&&) noexcept = default;
+DocumentDetector& DocumentDetector::operator=(DocumentDetector&&) noexcept = default;
 
-    DetectResult result;
-    result.corners = fullFrameQuad(image.size());
-    result.usedPageMask = mask.has_value();
-    const auto best = std::max_element(candidates.begin(), candidates.end(),
-                                       [](const Candidate& a, const Candidate& b) {
-                                           return a.score < b.score;
-                                       });
-    if (best == candidates.end())
-    {
-        return result;
-    }
+DetectResult DocumentDetector::result() const
+{
+    return state_->rank(state_->mask);
+}
 
-    result.found = true;
-    result.confidence = std::clamp(best->score - (mask ? kMaskScoreOffset : 0.0), 0.0, 1.0);
-    const float maxX = static_cast<float>(image.cols - 1);
-    const float maxY = static_cast<float>(image.rows - 1);
-    const float inverseScale = static_cast<float>(1.0 / scale);
-    for (size_t i = 0; i < 4; ++i)
+DetectResult DocumentDetector::resultWithPageMask(const cv::Mat& pageMask) const
+{
+    if (pageMask.empty())
     {
-        // Undo the resize (pixel centres: x_small = (x + 0.5) * scale - 0.5).
-        const cv::Point2f point = (best->quad[i] + cv::Point2f(0.5f, 0.5f)) * inverseScale -
-                                  cv::Point2f(0.5f, 0.5f);
-        result.corners[i] = {std::clamp(point.x, 0.f, maxX), std::clamp(point.y, 0.f, maxY)};
+        return result();
     }
-    return result;
+    return state_->rank(prepareMask(pageMask, state_->workingSize));
+}
+
+DetectResult detectDocument(const cv::Mat& image, const DetectOptions& options)
+{
+    return DocumentDetector(image, options).result();
 }
 
 } // namespace docscan
