@@ -217,7 +217,9 @@ Next.js (chưa kiểm chứng): chỉ gọi docscan ở client (`'use client'`, 
 1. **Detect** (`core/src/detect.cpp`): thu nhỏ về 640px → xám → *closing* để xoá chữ trong trang →
    3 bản đồ nhị phân (Canny mạnh, Canny yếu, Otsu) → với các contour lớn nhất: convex hull →
    xấp xỉ 4 đỉnh → **tinh chỉnh bằng fit đường thẳng từng cạnh** (khôi phục góc nhọn của thẻ bo góc) →
-   chấm điểm theo *độ phủ cạnh*, *độ vuông góc*, *diện tích* → chọn tứ giác tốt nhất.
+   chấm điểm theo *độ phủ cạnh*, *độ vuông góc*, *diện tích* → chọn tứ giác tốt nhất →
+   **hít từng cạnh của nó vào cạnh Canny mảnh 1 px** (contour của bản đồ cạnh đã làm dày nằm lệch ra
+   ngoài khoảng 1 px, làm tứ giác to hơn trang thật khoảng 2 %).
 2. **Warp** (`warp.cpp`): kích thước ra theo cạnh dài nhất (hoặc theo `aspectRatio`), thu nhỏ trước bằng
    `INTER_AREA` khi giảm mạnh để tránh răng cưa, rồi `warpPerspective`.
 3. **Enhance** (`enhance.cpp`): ước lượng nền giấy (dilate + median trên ảnh nhỏ) rồi chia nền để xoá
@@ -230,7 +232,8 @@ Next.js (chưa kiểm chứng): chỉ gọi docscan ở client (`'use client'`, 
 
 Chất lượng phát hiện được đo trên bộ chuẩn ICDAR 2015 SmartDoc (24 889 frame) theo đúng giao thức
 Jaccard index của cuộc thi, có khoảng tin cậy bootstrap và so sánh ghép cặp giữa các phiên bản.
-Hiện tại: **mean JI 0.871** với bộ cổ điển, **0.934** khi bật docscan-ml (tập `test`; nền 1–4 ≈ 0.97).
+Hiện tại (v1.0.3): **mean JI 0.882** với bộ cổ điển, **0.944** khi bật docscan-ml (tập `test`; nền 1–3 ≈ 0.99,
+nền 4 ≈ 0.97).
 Cách chạy, chỉ số, kết quả và nhật ký thí nghiệm:
 [docs/EVALUATION.md](docs/EVALUATION.md).
 

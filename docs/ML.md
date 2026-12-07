@@ -21,7 +21,7 @@ bàn bừa bộn, viền trang bị dây cáp hay ngón tay che, giấy trắng 
           PageSegNet: ảnh → 256×256 → xác suất "là trang" cho từng điểm
                                   │
                                   ▼
-          detect lại, có thêm ứng viên từ mask:
+          thêm ứng viên từ mask vào phân tích cạnh của lượt đầu (không detect lại từ đầu):
             contour lớn nhất của mask → bao lồi → tứ giác → fit đường thẳng từng cạnh
             (tứ giác méo vì một góc bị che? → dùng hình chữ nhật nhỏ nhất bao vùng mask)
             → "hít" vào cạnh Canny thật gần nhất (bán kính 2 % cạnh dài ảnh làm việc)
@@ -40,7 +40,7 @@ Vì sao thiết kế như vậy:
 - **Model không tự quyết góc**: mask 256×256 phóng lên ảnh 12 MP sai lệch vài chục pixel. Góc cuối cùng
   luôn được "hít" vào cạnh thật trong ảnh, nên độ chính xác vẫn của bộ cổ điển.
 - **Chạy có điều kiện (cascade)**: confidence của bộ cổ điển phân biệt tốt kết quả đúng/sai
-  (AUROC 0.984 trên SmartDoc `test`), nên phần lớn ảnh dễ không tốn thêm thời gian cho model.
+  (AUROC 0.994 trên SmartDoc `test`), nên phần lớn ảnh dễ không tốn thêm thời gian cho model.
 - **Một thang confidence cho cả hai lượt**: điểm khi có mask cao hơn (tứ giác đúng một phần vẫn trùng mask
   nhiều), nên bị trừ 0.15 (chọn trên `dev`). Nhờ vậy `confidence ≥ 0.7` nghĩa là "nhiều khả năng đúng" dù
   model có chạy hay không, và app có thể dùng một ngưỡng duy nhất để quyết định khi nào nhờ người dùng chỉnh góc.
@@ -254,12 +254,13 @@ Mỗi lần thêm dữ liệu, so sánh với model trước trên SmartDoc `tes
 ## 7. Kết quả
 
 Đo bằng `docscan-bench` trên ICDAR 2015 SmartDoc Challenge 1, theo đúng giao thức Jaccard index (JI)
-của cuộc thi, native, OpenCV 4.13, 16 luồng. Model: `models/pageseg`, 12 000 bước chỉ trên dữ liệu tổng hợp.
+của cuộc thi, native, OpenCV 4.13; thời gian đo với một luồng. Model: `models/pageseg`, 12 000 bước chỉ trên
+dữ liệu tổng hợp.
 Phần `dev` (mỗi 5 frame lấy 1) dùng để chọn checkpoint, τ và độ lệch confidence. Phần `test`
 (19 870 frame, chưa từng dùng để chọn bất cứ thứ gì) dùng để báo cáo. Ngoặc vuông là khoảng tin cậy
 95 % bootstrap theo video.
 
-**Chọn τ trên `dev`** (1 004 frame; bộ cổ điển: JI 0.864):
+**Chọn τ trên `dev`** (v1.0.2, 1 004 frame; bộ cổ điển: JI 0.864):
 
 | τ | Mean JI | Model chạy trên |
 | --- | --- | --- |
@@ -268,24 +269,25 @@ Phần `dev` (mỗi 5 frame lấy 1) dùng để chọn checkpoint, τ và độ
 | 0.75 | 0.933 | 45 % |
 | luôn chạy | 0.938 | 100 % |
 
-**Kết quả trên `test`:**
+**Kết quả trên `test`** (v1.0.3):
 
-| | Cổ điển (v2) | Cascade τ = 0.7 | Luôn chạy model |
+| | Cổ điển | Cascade τ = 0.7 | Luôn chạy model |
 | --- | --- | --- | --- |
-| Mean JI | 0.871 [0.839, 0.898] | **0.934** [0.915, 0.949] | 0.943 [0.924, 0.958] |
-| Frame có JI ≥ 0.95 | 76.6 % | 87.3 % | 88.6 % |
-| Nền 1 / 2 / 3 | 0.977 / 0.963 / 0.973 | 0.977 / 0.971 / 0.974 | 0.987 / 0.981 / 0.989 |
-| Nền 4 (giấy trắng trên bàn sáng) | 0.766 | **0.971** | 0.973 |
-| Nền 5 (bàn bừa bộn, vật che) | 0.331 | 0.590 | 0.592 |
-| AUROC của confidence | 0.984 | 0.965 | 0.991 |
+| Mean JI | 0.882 [0.849, 0.910] | **0.944** [0.925, 0.960] | 0.944 [0.924, 0.959] |
+| Frame có JI ≥ 0.95 | 78.6 % | 88.6 % | 88.7 % |
+| Nền 1 / 2 / 3 | 0.989 / 0.978 / 0.991 | 0.989 / 0.985 / 0.991 | 0.987 / 0.983 / 0.989 |
+| Nền 4 (giấy trắng trên bàn sáng) | 0.767 | **0.971** | 0.974 |
+| Nền 5 (bàn bừa bộn, vật che) | 0.332 | 0.590 | 0.592 |
+| AUROC của confidence | 0.994 | 0.985 | 0.993 |
 | Model chạy trên | 0 % | 25.6 % | 100 % |
-| Thời gian detect p50 / p95 | 18.2 / 28.3 ms | 19.8 / 71.2 ms | 37.6 / 51.7 ms |
+| Thời gian detect p50 / p95 (native, một luồng) | 8.8 / 13.3 ms | 9.4 / 20.8 ms | 15.7 / 21.9 ms |
 
-So ghép cặp với bộ cổ điển: cascade ΔJI = **+0.063 [0.046, 0.083]**, cải thiện có ý nghĩa. 3 662 frame tốt
-lên, 446 frame kém đi hơn 0.01. Thời gian đo cùng máy, cùng bản build, đã gồm phân đoạn (mỗi lần chạy model
-≈ 13 ms p50, native). Cascade gần như không đổi p50, vì 3/4 số ảnh không chạy model. p95 tăng, vì ảnh khó
-chạy detect hai lần cộng thêm model. Bộ cổ điển sau khi viết lại `detect.cpp` cho kết quả trùng khớp bản v2
-trên toàn bộ `test` (ΔJI = 0).
+So ghép cặp với bộ cổ điển (v1.0.2): cascade ΔJI = +0.063 [0.046, 0.083], cải thiện có ý nghĩa. Thời gian đã
+gồm phân đoạn. Cascade gần như không đổi p50 so với bộ cổ điển, vì 3/4 số ảnh không chạy model. Từ v1.0.3, lượt
+có mask dùng lại phân tích cạnh của lượt đầu, nên ảnh khó chỉ tốn thêm model và bước chấm điểm mask: ở nền 5
+(model chạy trên 99 % frame) cascade mất 19.5 ms, bằng chế độ luôn chạy model (19.2 ms); v1.0.2 mất 35.2 ms.
+Thời gian đo trên 1/4 số frame của `test`, hai phiên bản chạy xen kẽ. Kết quả của v1.0.2 và nhật ký thí
+nghiệm: [EVALUATION.md](EVALUATION.md).
 
 Nhận xét:
 
@@ -294,8 +296,9 @@ Nhận xét:
 - **Nền 5** tiến bộ (0.33 → 0.59) nhưng vẫn là điểm yếu. Ở các frame còn sai, mask hoặc trống (giấy trắng
   trên bàn hồng nhạt, ảnh nhoè chuyển động), hoặc bị dây cáp và bút cắt mất một phần. Khi đó confidence
   thấp (≈ 0.2), nên app biết cần nhờ người dùng chỉnh góc. Hướng sửa: fine-tune bằng ảnh thật (mục 6).
-- **Luôn chạy model** cho thêm +0.009 JI và làm góc chính xác hơn ở cả nền dễ. Nếu thiết bị đủ mạnh, hoặc khi
-  người dùng bấm "quét lại", có thể đặt `segmenterThreshold: 2`.
+- **Luôn chạy model** không còn chính xác hơn cascade (khác biệt không có ý nghĩa thống kê). Ở v1.0.2 nó hơn
+  +0.009 JI, nhưng phần đó đến từ bước hít góc vào cạnh mảnh của lượt có mask chứ không phải từ model; từ
+  v1.0.3 bộ cổ điển cũng hít cạnh. Không cần đặt `segmenterThreshold: 2` để lấy độ chính xác.
 - IoU mask trên ảnh thật (SmartDoc `dev`) của checkpoint đã chọn: 0.924; ảnh tổng hợp: 0.940. Từ bước
   12 000, IoU trên ảnh tổng hợp vẫn tăng còn trên ảnh thật thì không. Đây là khoảng cách giữa ảnh tổng hợp
   và ảnh thật, phần mà fine-tune với ảnh thật nhắm vào.

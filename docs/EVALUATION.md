@@ -156,6 +156,58 @@ Nhật ký thí nghiệm (đo trên `dev`, 1/5 số frame; model được chọn
    **Kết quả**: AUROC của confidence trên `dev` chỉ 0.80. Trừ 0.15 vào điểm có mask: 0.99 (`dev`), và trên
    `test` 0.74 → 0.97, với 97.5 % frame có confidence ≥ 0.7 là đúng.
 
+### v1.0.3: hít cạnh cho bộ cổ điển, cascade không detect lại (2026-12-08, tập `test`, 19 870 frame)
+
+Ở v1.0.2, chạy model trên mọi frame chính xác hơn cascade (0.943 so với 0.934) nhưng chậm gấp đôi. Phân tích
+14 789 frame mà cascade không gọi model (bộ cổ điển đã tự tin): chạy model thêm +0.012 JI, nhưng chỉ 22 frame
+tốt lên hơn 0.1, trong khi 8 294 frame tốt lên một chút; sai số góc trung vị 4.45 → 2.79 px. Tức là model
+không sửa lỗi phát hiện ở đây mà chỉ làm góc khít hơn, nhờ bước hít cạnh của lượt có mask. Tứ giác cổ điển to
+hơn trang thật (diện tích ×1.023 ở trung vị, 87 % số frame), vì contour của bản đồ cạnh đã làm dày 3×3 nằm
+ngoài mép khoảng 1 px ở ảnh làm việc.
+
+| Phiên bản | Nền 1 | Nền 2 | Nền 3 | Nền 4 | Nền 5 | Tổng | JI ≥ 0.95 | AUROC |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v1.0.2 cổ điển | 0.9772 | 0.9631 | 0.9726 | 0.7658 | 0.3313 | 0.8707 [0.839, 0.898] | 76.6 % | 0.984 |
+| **v1.0.3 cổ điển** | 0.9894 | 0.9776 | 0.9909 | 0.7673 | 0.3317 | 0.8819 [0.849, 0.910] | 78.6 % | 0.994 |
+| v1.0.2 cascade τ = 0.7 | 0.9774 | 0.9708 | 0.9738 | 0.9706 | 0.5899 | 0.9339 [0.915, 0.949] | 87.3 % | 0.965 |
+| **v1.0.3 cascade τ = 0.7** | 0.9894 | 0.9845 | 0.9909 | 0.9712 | 0.5900 | **0.9444** [0.925, 0.960] | 88.6 % | 0.985 |
+| v1.0.2 luôn chạy model | 0.9870 | 0.9808 | 0.9889 | 0.9732 | 0.5921 | 0.9430 [0.924, 0.958] | 88.6 % | 0.991 |
+| v1.0.3 luôn chạy model | 0.9873 | 0.9828 | 0.9894 | 0.9735 | 0.5923 | 0.9437 [0.924, 0.959] | 88.7 % | 0.993 |
+
+Ghép cặp: cascade v1.0.3 so với v1.0.2: ΔJI = **+0.0105 [0.0091, 0.0118]**, cải thiện có ý nghĩa (10 291 frame
+tốt lên, 71 kém đi hơn 0.01). Cổ điển: +0.0112 [0.0098, 0.0125]. Cascade v1.0.3 so với luôn chạy model v1.0.2:
++0.0014 [0.0004, 0.0022]; so với luôn chạy model v1.0.3: không khác biệt có ý nghĩa (+0.0007 [−0.0003, 0.0014]).
+
+Thời gian detect p50 / p95 (native, **một luồng**, 1/4 số frame của `test` = 4 968 frame, hai vòng; trong mỗi
+vòng, với từng chế độ, hai phiên bản chạy liền nhau; gộp hai vòng):
+
+| | Cổ điển | Cascade τ = 0.7 | Luôn chạy model |
+| --- | --- | --- | --- |
+| v1.0.2 | 9.4 / 13.7 ms | 9.5 / 35.5 ms | 15.8 / 22.7 ms |
+| v1.0.3 | 8.8 / 13.3 ms | **9.4 / 20.8 ms** | 15.7 / 21.9 ms |
+
+Theo nền, p50 của cascade v1.0.2 → v1.0.3: nền 4 23.4 → **13.9 ms** (luôn chạy model: 15.1 ms), nền 5 35.2 →
+**19.5 ms** (luôn chạy model: 19.2 ms); nền 1–3 không đổi (8–9 ms, model hiếm khi chạy). Tức là ở ảnh khó,
+cascade giờ chỉ tốn bằng chế độ luôn chạy model, còn ở ảnh dễ vẫn chỉ tốn bằng bộ cổ điển.
+
+Về cách đo: tốc độ máy trôi giữa các lần chạy tới ±20 % (luôn chạy model, p50: 18.0 ms ở vòng 1, 13.4 ms ở
+vòng 2), nên chỉ so sánh các con số đo cạnh nhau. Một lần chạy toàn bộ `test` theo thứ tự cổ điển → cascade →
+luôn chạy model từng cho cascade ở nền 5 chậm hơn luôn chạy model (29.8 so với 23.1 ms); chạy xen kẽ thì hai
+chế độ bằng nhau trong cả hai vòng (22.6 / 21.9 ms và 16.9 / 16.8 ms), đúng như code: lượt đầu chỉ thêm bước
+xếp hạng, không có phân tích cạnh nào chạy lại.
+
+Nhật ký thí nghiệm (đo trên `dev`, 1/5 số frame):
+
+6. **Giả thuyết**: hít cạnh tứ giác cổ điển vào cạnh Canny mảnh thì góc khít như lượt có mask.
+   **Kết quả**: hít mọi ứng viên trước khi xếp hạng: cổ điển 0.864 → 0.876, cascade 0.929 → 0.940; chỉ hít tứ
+   giác thắng cuộc sau khi xếp hạng: 0.876 và 0.941, sai số góc trung vị 4.90 → 2.32 px. Chọn cách sau: rẻ hơn
+   (một lần hít mỗi ảnh) và giữ nguyên điểm xếp hạng, nên confidence và ngưỡng τ = 0.7 không đổi (model vẫn chạy
+   trên đúng những frame như trước). Bán kính 2, 3, 4, 6 px cho 0.8757–0.8759: chọn 3.
+7. **Giả thuyết**: ở frame khó, cascade chậm vì phân tích cạnh chạy hai lần (lượt đầu bị bỏ, lượt có mask làm lại
+   từ đầu). **Kết quả**: `DocumentDetector` giữ bản đồ cạnh và ứng viên của lượt đầu; lượt có mask chỉ thêm ứng viên
+   từ mask. Kết quả giống hệt (unit test so từng góc). p95 của cascade 35.5 → 20.8 ms; ở nền 5, cascade bằng
+   luôn chạy model (19.5 so với 19.2 ms) thay vì chậm hơn gần gấp đôi.
+
 ## 6. Còn CamScanner và các app thương mại?
 
 CamScanner, Adobe Scan, Microsoft Lens **không công bố chỉ số đo được** trên bộ dữ liệu chuẩn nào.
