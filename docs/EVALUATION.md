@@ -22,7 +22,7 @@ Tài liệu này mô tả cách đo chất lượng phát hiện tài liệu c�
 | **ICDAR 2015 SmartDoc, Challenge 1** | ~25 000 frame video Full HD; 6 loại tài liệu A4 × 5 nền (nền 5 khó nhất, nhiều vật thể); ground truth 4 góc | Phát hiện tài liệu giấy | Công khai, CC BY 4.0, ~1 GB: `npm run dataset:smartdoc15` |
 | **MIDV-500 / MIDV-2019** | Video giấy tờ tùy thân (thẻ) giả lập, 50 loại | Phát hiện thẻ | Công khai (Smart Engines) |
 | **MIDV-2020** | 1000 video, 2000 ảnh scan, 1000 ảnh chụp; 72 409 ảnh có chú thích, gồm biên giấy tờ | Phát hiện thẻ (bộ lớn nhất hiện nay) | Đăng ký qua form, ~124 GB |
-| DocUNet benchmark, DIR300, UVDoc | Ảnh trang giấy cong/gấp và bản scan phẳng tương ứng | Nắn trang cong (chưa có trong docscan) | Công khai |
+| Book100, WarpDoc, UVDoc | Ảnh sách mở, giấy cong/gấp và bản scan phẳng tương ứng | Nắn trang cong: xem [DEWARP.md](DEWARP.md) | Công khai (Book100: chỉ nghiên cứu phi thương mại) |
 | DIBCO (2009–2019) | Ảnh văn bản và ảnh nhị phân chuẩn | Bộ lọc đen trắng `bw` | Công khai |
 
 SmartDoc 2015 là điểm khởi đầu tốt nhất: nhỏ, giấy phép mở, có bảng kết quả của nhiều phương pháp.

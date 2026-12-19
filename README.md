@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/kmbigdragon/bigdragon-docscan/actions/workflows/ci.yml/badge.svg)](https://github.com/kmbigdragon/bigdragon-docscan/actions/workflows/ci.yml)
 
-Thư viện quét tài liệu/thẻ kiểu CamScanner: **tự phát hiện viền → cắt & nắn phối cảnh → bộ lọc scan**.
+Thư viện quét tài liệu/thẻ kiểu CamScanner: **tự phát hiện viền → cắt & nắn phẳng (kể cả trang sách cong) → bộ lọc scan**.
 Lõi viết bằng C++17 + OpenCV, biên dịch sang **WebAssembly** để dùng được ở cả **trình duyệt** và **Node.js**
 qua một API JavaScript/TypeScript duy nhất.
 
@@ -14,6 +14,9 @@ const { found, corners } = scanner.detect(imageData);            // 4 góc: TL, 
 const page = scanner.warp(imageData, corners, { aspectRatio: AspectRatio.ID_CARD });
 const scan = scanner.enhance(page, 'magic');                     // 'none' | 'gray' | 'bw' | 'magic'
 // hoặc gộp cả 3 bước: scanner.scan(imageData, { enhance: 'bw' })
+
+// Trang sách có gáy, giấy bị cong: lần theo mép cong rồi trải phẳng (docs/DEWARP.md)
+const flat = scanner.scan(imageData, { dewarp: 'auto', enhance: 'magic' });
 ```
 
 ## Cài đặt
@@ -22,7 +25,7 @@ Mỗi bản phát hành trên [GitHub Releases](https://github.com/kmbigdragon/b
 
 ```bash
 echo "allow-remote=root" >> .npmrc   # chỉ với npm ≥ 12, một lần cho mỗi dự án
-npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v1.0.1/docscan-1.0.1.tgz
+npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v1.1.0/docscan-1.1.0.tgz
 ```
 
 Từ npm 12, `npm install` mặc định từ chối dependency là URL (lỗi `EALLOWREMOTE`). Dòng `allow-remote=root` trong
@@ -34,7 +37,7 @@ bị che, giấy trắng trên nền sáng. Nó chỉ chạy khi bộ phát hi�
 bằng `import()`. Tarball của nó nằm trong cùng bản phát hành, cùng số phiên bản với docscan:
 
 ```bash
-npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v1.0.1/docscan-ml-1.0.1.tgz
+npm install https://github.com/kmbigdragon/bigdragon-docscan/releases/download/v1.1.0/docscan-ml-1.1.0.tgz
 ```
 
 ```js
@@ -65,7 +68,7 @@ Quy trình CI/CD và cách phát hành phiên bản mới: [docs/RELEASING.md](d
 
 | Thư mục | Nội dung |
 | --- | --- |
-| `core/include/docscan/` | API C++ công khai: `detect.hpp`, `warp.hpp`, `enhance.hpp`, `scan.hpp`, `geometry.hpp` |
+| `core/include/docscan/` | API C++ công khai: `detect.hpp`, `warp.hpp`, `dewarp.hpp`, `enhance.hpp`, `scan.hpp`, `geometry.hpp` |
 | `core/src/` | Cài đặt thuật toán (`detect.cpp` là phần quan trọng nhất) |
 | `bindings/wasm/` | Lớp Embind và cờ link Emscripten |
 | `js/` | Wrapper TypeScript (`index.ts`, `types.ts`) + khai báo kiểu cho module wasm |
@@ -222,6 +225,9 @@ Next.js (chưa kiểm chứng): chỉ gọi docscan ở client (`'use client'`, 
    ngoài khoảng 1 px, làm tứ giác to hơn trang thật khoảng 2 %).
 2. **Warp** (`warp.cpp`): kích thước ra theo cạnh dài nhất (hoặc theo `aspectRatio`), thu nhỏ trước bằng
    `INTER_AREA` khi giảm mạnh để tránh răng cưa, rồi `warpPerspective`.
+   **Dewarp** (`dewarp_trace.cpp`, `dewarp.cpp`, khi `dewarp` là `auto`/`always`): lần theo mép giấy cong bằng
+   quy hoạch động, khớp một mặt trụ tổng quát vào bốn mép rồi trải phẳng; mép không rõ thì quay về homography.
+   Chi tiết và kết quả: [docs/DEWARP.md](docs/DEWARP.md).
 3. **Enhance** (`enhance.cpp`): ước lượng nền giấy (dilate + median trên ảnh nhỏ) rồi chia nền để xoá
    bóng đổ; `bw` = adaptive threshold, `magic` = làm phẳng từng kênh màu + tăng tương phản quanh màu trắng.
    Với `magic`, chỗ nào bị nội dung lớn hơn nét chữ che (ảnh, tóc, mảng đen, dải màu), tức là quá tối hoặc
@@ -237,6 +243,9 @@ nền 4 ≈ 0.97).
 Cách chạy, chỉ số, kết quả và nhật ký thí nghiệm:
 [docs/EVALUATION.md](docs/EVALUATION.md).
 
+Nắn trang cong được đo trên ảnh sách chụp thật (Book100): MS-SSIM **0.443 → 0.530**, LD **18.1 → 15.3** so với nắn phối
+cảnh ([docs/DEWARP.md](docs/DEWARP.md)).
+
 ```bash
 npm run dataset:smartdoc15
 build/native-release/apps/bench/docscan-bench data/smartdoc15-ch1/manifest.csv bench-results/run.csv
@@ -250,6 +259,8 @@ npm run eval:report -- bench-results/run.csv --baseline bench-results/baseline.c
 - [ ] Phát hiện bằng đường Hough khi một góc bị che hoặc nằm ngoài khung hình.
 - [x] Bộ phát hiện học máy cho nền phức tạp: docscan-ml, phân đoạn trang bằng ncnn, chạy theo cascade ([docs/ML.md](docs/ML.md)).
 - [ ] Fine-tune docscan-ml trên ảnh thật (RWMD-Extended, MIDV, ảnh của ứng dụng); tách nhiều tài liệu trong một mask.
+- [x] Trải phẳng trang cong (sách có gáy): `dewarp` từ v1.1.0 ([docs/DEWARP.md](docs/DEWARP.md)).
+- [ ] Tách hai trang của quyển sách mở; lần mép cong trên luồng camera.
 - [ ] Tự xoay theo hướng chữ (0/90/180/270), phát hiện nhiều tài liệu trong một ảnh.
 - [ ] Web Worker wrapper; tuỳ chọn bản wasm đa luồng (pthreads, cần header COOP/COEP).
 - [ ] Phát hiện liên tục trên luồng camera (giữ ổn định góc giữa các khung hình).
