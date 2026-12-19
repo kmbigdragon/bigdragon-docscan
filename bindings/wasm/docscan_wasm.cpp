@@ -17,6 +17,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -185,6 +186,60 @@ docscan::EnhanceMode enhanceModeFromJs(const val& mode)
     return docscan::parseEnhanceMode(mode.as<std::string>());
 }
 
+docscan::CurveOptions curveOptionsFromJs(const val& options)
+{
+    docscan::CurveOptions result;
+    if (!isMissing(options))
+    {
+        result.fixedCorners = options["fixedCorners"].isTrue();
+    }
+    return result;
+}
+
+// { corners, sides: 4 arrays of points }, as returned by traceOutline().
+docscan::PageOutline outlineFromJs(const val& outline)
+{
+    const char* const message = "outline must be { corners, sides } with 4 sides of at least 2 points { x, y }";
+    if (isMissing(outline) || !outline["sides"].isArray() || outline["sides"]["length"].as<int>() != 4)
+    {
+        throw docscan::Error(message);
+    }
+    docscan::PageOutline result;
+    for (int side = 0; side < 4; ++side)
+    {
+        const val points = outline["sides"][side];
+        if (!points.isArray() || points["length"].as<int>() < 2)
+        {
+            throw docscan::Error(message);
+        }
+        const int count = points["length"].as<int>();
+        for (int i = 0; i < count; ++i)
+        {
+            const val point = points[i];
+            if (isMissing(point) || !point["x"].isNumber() || !point["y"].isNumber())
+            {
+                throw docscan::Error(message);
+            }
+            result.sides[side].emplace_back(point["x"].as<float>(), point["y"].as<float>());
+        }
+        result.corners[side] = result.sides[side].front();
+    }
+    return result;
+}
+
+docscan::DewarpMode dewarpModeFromJs(const val& mode)
+{
+    if (isMissing(mode))
+    {
+        return docscan::DewarpMode::Off;
+    }
+    if (!mode.isString())
+    {
+        throw docscan::Error("dewarp mode must be one of 'off', 'auto', 'always'");
+    }
+    return docscan::parseDewarpMode(mode.as<std::string>());
+}
+
 // ---- C++ -> JS --------------------------------------------------------------------------------
 
 val quadToJs(const docscan::Quad& quad)
@@ -198,6 +253,32 @@ val quadToJs(const docscan::Quad& quad)
         corners.call<void>("push", point);
     }
     return corners;
+}
+
+val pointsToJs(const std::vector<cv::Point2f>& points)
+{
+    val result = val::array();
+    for (const cv::Point2f& p : points)
+    {
+        val point = val::object();
+        point.set("x", p.x);
+        point.set("y", p.y);
+        result.call<void>("push", point);
+    }
+    return result;
+}
+
+val outlineToJs(const docscan::PageOutline& outline)
+{
+    val sides = val::array();
+    for (const std::vector<cv::Point2f>& side : outline.sides)
+    {
+        sides.call<void>("push", pointsToJs(side));
+    }
+    val result = val::object();
+    result.set("corners", quadToJs(outline.corners));
+    result.set("sides", sides);
+    return result;
 }
 
 val detectionToJs(const docscan::DetectResult& detection)
@@ -317,6 +398,28 @@ val warp(const val& image, const val& corners, const val& options)
     });
 }
 
+val traceOutline(const val& image, const val& corners, const val& options)
+{
+    return guarded([&] {
+        const docscan::CurveResult traced =
+            docscan::traceOutline(bgrFromJs(image), quadFromJs(corners), curveOptionsFromJs(options));
+        val result = outlineToJs(traced.outline);
+        result.set("bend", traced.bend);
+        result.set("curved", traced.curved);
+        result.set("support", traced.support);
+        return result;
+    });
+}
+
+val dewarp(const val& image, const val& outline, const val& options)
+{
+    return guarded([&] {
+        docscan::DewarpOptions dewarpOptions;
+        static_cast<docscan::WarpOptions&>(dewarpOptions) = warpOptionsFromJs(options);
+        return imageToJs(docscan::dewarpDocument(rgbaFromJs(image), outlineFromJs(outline), dewarpOptions));
+    });
+}
+
 val enhance(const val& image, const val& mode)
 {
     return guarded([&] {
@@ -336,6 +439,8 @@ val scan(const val& image, const val& options)
                 scanOptions.detection = detectionFromJs(options["detection"]);
             }
             scanOptions.warp = warpOptionsFromJs(options["warp"]);
+            scanOptions.dewarp = dewarpModeFromJs(options["dewarp"]);
+            scanOptions.curve = curveOptionsFromJs(options);
             scanOptions.enhance = enhanceModeFromJs(options["enhance"]);
         }
         const docscan::ScanResult result = docscan::scanDocument(bgrFromJs(image), scanOptions);
@@ -343,6 +448,8 @@ val scan(const val& image, const val& options)
         val output = val::object();
         output.set("detection", detectionToJs(result.detection));
         output.set("image", imageToJs(result.image));
+        output.set("dewarped", result.dewarped);
+        output.set("outline", outlineToJs(result.outline));
         return output;
     });
 }
@@ -358,6 +465,8 @@ EMSCRIPTEN_BINDINGS(docscan)
     emscripten::function("detectWithPageMask", &detectWithPageMask);
     emscripten::function("releaseDetection", &releaseDetection);
     emscripten::function("warp", &warp);
+    emscripten::function("traceOutline", &traceOutline);
+    emscripten::function("dewarp", &dewarp);
     emscripten::function("enhance", &enhance);
     emscripten::function("scan", &scan);
 }

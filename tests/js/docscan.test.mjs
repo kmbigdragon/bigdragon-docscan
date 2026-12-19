@@ -118,6 +118,78 @@ test('invalid input throws a JS Error with a clear message', () => {
   assert.throws(() => scanner.detect(photo, { workingSize: 'big' }), /workingSize/);
 });
 
+// ---- curved pages --------------------------------------------------------------------------------
+
+/** A page whose top and bottom sides are arcs, like an open book seen from above its lower edge. */
+function renderBentPage(width, height, left, right, top, bottom, sag) {
+  const arc = (x) => sag * (1 - ((2 * (x - left)) / (right - left) - 1) ** 2);
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const inside = x >= left && x <= right && y >= top - arc(x) && y <= bottom - arc(x);
+      const value = inside ? 235 : 60;
+      data.set([value, value, value, 255], (y * width + x) * 4);
+    }
+  }
+  const corners = [
+    { x: left, y: top },
+    { x: right, y: top },
+    { x: right, y: bottom },
+    { x: left, y: bottom },
+  ];
+  return { photo: { width, height, data }, corners, arc };
+}
+
+const bent = renderBentPage(800, 600, 100, 700, 140, 520, 45);
+
+test('traceOutline follows curved sides', () => {
+  const outline = scanner.traceOutline(bent.photo, bent.corners, { fixedCorners: true });
+  assert.equal(outline.curved, true);
+  assert.ok(outline.bend > 0.04 && outline.bend < 0.12, `bend ${outline.bend}`);
+  assert.ok(outline.support > 0.5 && outline.support <= 1, `support ${outline.support}`);
+  assertCornersNear(outline.corners, bent.corners, 0.01);
+  assert.equal(outline.sides.length, 4);
+  for (const { x, y } of outline.sides[0]) {
+    const expected = 140 - bent.arc(x);
+    assert.ok(Math.abs(y - expected) < 5, `top side at x=${x}: y=${y}, expected ${expected}`);
+  }
+});
+
+test('traceOutline leaves a flat page straight', () => {
+  assert.equal(scanner.traceOutline(photo, page).curved, false);
+});
+
+test('dewarp flattens the traced page', () => {
+  const outline = scanner.traceOutline(bent.photo, bent.corners);
+  const { width, height, data } = scanner.dewarp(bent.photo, outline, { maxOutputSize: 400 });
+  assert.equal(Math.max(width, height), 400);
+  let paper = 0;
+  for (let i = 0; i < data.length; i += 4) paper += data[i] > 200 ? 1 : 0;
+  assert.ok(paper > 0.97 * width * height, `${paper} of ${width * height} pixels are paper`);
+});
+
+test('scan flattens curved pages only when asked', () => {
+  const detection = { found: true, corners: bent.corners, confidence: 1 };
+  const flat = scanner.scan(bent.photo, { detection });
+  assert.equal(flat.dewarped, false);
+  assert.deepEqual(
+    flat.outline.sides.map((side) => side.length),
+    [2, 2, 2, 2],
+  );
+
+  const result = scanner.scan(bent.photo, { detection, dewarp: 'auto', fixedCorners: true });
+  assert.equal(result.dewarped, true);
+  assertCornersNear(result.outline.corners, bent.corners, 0.01);
+  assert.equal(scanner.scan(photo, { dewarp: 'auto' }).dewarped, false);
+  assert.equal(scanner.scan(photo, { dewarp: 'always' }).dewarped, true);
+});
+
+test('invalid outlines and dewarp modes throw', () => {
+  assert.throws(() => scanner.dewarp(photo, {}), /outline must be/);
+  assert.throws(() => scanner.dewarp(photo, { corners: page, sides: [[], [], [], []] }), /outline must be/);
+  assert.throws(() => scanner.scan(photo, { dewarp: 'maybe' }), /dewarp mode/);
+});
+
 // ---- page masks and the segmenter cascade (docscan-ml) -------------------------------------------
 
 /** What a segmentation model returns: a coarse map of the whole photo, 255 inside `corners`. */

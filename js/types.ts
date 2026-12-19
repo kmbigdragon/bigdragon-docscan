@@ -76,6 +76,39 @@ export interface WarpOptions {
   maxOutputSize?: number;
 }
 
+/**
+ * The outline of a page whose sides may be curved (an open book, a bent sheet). Side i runs from
+ * corner i to corner i + 1, clockwise from the top one, end points included.
+ */
+export interface PageOutline {
+  corners: Quad;
+  sides: [Point[], Point[], Point[], Point[]];
+}
+
+export interface CurveOptions {
+  /**
+   * The user placed the corners: keep them and only trace the sides in between. Sides without a
+   * visible border (the spine, when the corners mark one page of a book) stay straight. By default
+   * the corners are refined, and the outline may grow from one page of an open book to both.
+   */
+  fixedCorners?: boolean;
+}
+
+export interface TracedOutline extends PageOutline {
+  /** How far the most bent side bulges from a straight line, relative to its length. */
+  bend: number;
+  /** Whether the page is bent enough to be worth `dewarp` instead of `warp`. */
+  curved: boolean;
+  /** How clearly the outline follows image edges, in [0, 1]. */
+  support: number;
+}
+
+/**
+ * Curved pages in `scan`: never flatten them, flatten when the border is curved, or always follow the
+ * traced border.
+ */
+export type DewarpMode = 'off' | 'auto' | 'always';
+
 /** Scan filters: unchanged, grayscale, black & white (text), "magic color" (white paper, vivid ink). */
 export type EnhanceMode = 'none' | 'gray' | 'bw' | 'magic';
 
@@ -87,6 +120,10 @@ export interface ScanOptions {
    */
   detection?: Pick<DetectResult, 'found' | 'corners'> & Partial<DetectResult>;
   warp?: WarpOptions;
+  /** Flatten open books and bent sheets. Default 'off'. */
+  dewarp?: DewarpMode;
+  /** See `CurveOptions`; set it along with `detection` when the user placed the corners. */
+  fixedCorners?: boolean;
   /** Default 'none'. */
   enhance?: EnhanceMode;
 }
@@ -94,6 +131,10 @@ export interface ScanOptions {
 export interface ScanResult {
   detection: DetectResult;
   image: RgbaImage;
+  /** The page was flattened along `outline`. */
+  dewarped: boolean;
+  /** The outline that was cut out: straight sides between the detected corners unless `dewarped`. */
+  outline: PageOutline;
 }
 
 export interface CreateOptions {

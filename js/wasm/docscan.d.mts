@@ -3,14 +3,17 @@
 
 import type {
   CreateOptions,
+  CurveOptions,
   DetectOptions,
   DetectResult,
   EnhanceMode,
   ImageLike,
+  PageOutline,
   Quad,
   RgbaImage,
   ScanOptions,
   ScanResult,
+  TracedOutline,
   WarpOptions,
 } from '../types.js';
 
@@ -25,6 +28,8 @@ export interface DocScanModule {
   /** Frees what detectFirst() kept. */
   releaseDetection(): void;
   warp(image: ImageLike, corners: Quad, options: WarpOptions): RgbaImage;
+  traceOutline(image: ImageLike, corners: Quad, options: CurveOptions): TracedOutline;
+  dewarp(image: ImageLike, outline: PageOutline, options: WarpOptions): RgbaImage;
   enhance(image: ImageLike, mode: EnhanceMode): RgbaImage;
   scan(image: ImageLike, options: ScanOptions): ScanResult;
 }

@@ -25,6 +25,7 @@ Options:
   --enhance <mode>   none | gray | bw | magic          (default: magic)
   --aspect <ratio>   a4 | letter | card | <number>      (default: from the corners)
   --max-size <px>    limit the longest output side      (default: no limit)
+  --dewarp <mode>    off | auto | always: flatten curved pages such as open books (default: auto)
   --min-area <ratio> smallest document area / image area (default: library default)
   --debug <file>     also save the input with the detected outline drawn on it
   --model <dir>      docscan-ml page segmenter (e.g. models/pageseg): used when the classical
@@ -67,6 +68,7 @@ CliOptions parseArgs(const std::vector<std::string>& args)
 {
     CliOptions options;
     options.scan.enhance = docscan::EnhanceMode::MagicColor;
+    options.scan.dewarp = docscan::DewarpMode::Auto;
 
     std::vector<std::string> positional;
     for (size_t i = 0; i < args.size(); ++i)
@@ -91,6 +93,10 @@ CliOptions parseArgs(const std::vector<std::string>& args)
         else if (arg == "--max-size")
         {
             options.scan.warp.maxOutputSize = std::stoi(value());
+        }
+        else if (arg == "--dewarp")
+        {
+            options.scan.dewarp = docscan::parseDewarpMode(value());
         }
         else if (arg == "--min-area")
         {
@@ -135,18 +141,21 @@ CliOptions parseArgs(const std::vector<std::string>& args)
     return options;
 }
 
-void saveDebugImage(const std::string& path, const cv::Mat& image, const docscan::DetectResult& detection)
+void saveDebugImage(const std::string& path, const cv::Mat& image, const docscan::ScanResult& scan)
 {
     cv::Mat canvas = image.clone();
     std::vector<cv::Point> outline;
-    for (const cv::Point2f& corner : detection.corners)
+    for (const std::vector<cv::Point2f>& side : scan.outline.sides)
     {
-        outline.emplace_back(cvRound(corner.x), cvRound(corner.y));
+        for (const cv::Point2f& point : side)
+        {
+            outline.emplace_back(cvRound(point.x), cvRound(point.y));
+        }
     }
-    const cv::Scalar color = detection.found ? cv::Scalar(0, 200, 0) : cv::Scalar(0, 0, 255);
+    const cv::Scalar color = scan.detection.found ? cv::Scalar(0, 200, 0) : cv::Scalar(0, 0, 255);
     const int thickness = std::max(2, std::max(image.cols, image.rows) / 300);
     cv::polylines(canvas, outline, true, color, thickness, cv::LINE_AA);
-    for (const cv::Point& corner : outline)
+    for (const cv::Point2f& corner : scan.outline.corners)
     {
         cv::circle(canvas, corner, thickness * 3, color, cv::FILLED, cv::LINE_AA);
     }
@@ -218,6 +227,7 @@ int main(int argc, char** argv)
             std::cout << " (" << corner.x << ", " << corner.y << ")";
         }
         std::cout << "\n"
+                  << "page:       " << (result.dewarped ? "curved, flattened" : "flat") << "\n"
                   << "output:     " << result.image.cols << "x" << result.image.rows << "\n"
                   << "time:       " << elapsed.count() << " ms\n";
 
@@ -227,7 +237,7 @@ int main(int argc, char** argv)
         }
         if (!options.debug.empty())
         {
-            saveDebugImage(options.debug, image, result.detection);
+            saveDebugImage(options.debug, image, result);
         }
         return 0;
     }

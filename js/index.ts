@@ -1,14 +1,17 @@
 import createDocScanModule, { type DocScanModule } from './wasm/docscan.mjs';
 import type {
   CreateOptions,
+  CurveOptions,
   DetectOptions,
   DetectResult,
   EnhanceMode,
   ImageLike,
+  PageOutline,
   Quad,
   RgbaImage,
   ScanOptions,
   ScanResult,
+  TracedOutline,
   WarpOptions,
 } from './types.js';
 
@@ -80,12 +83,25 @@ export class DocScanner {
     return this.#module.warp(image, corners, options);
   }
 
+  /**
+   * Follows the real border of the page near `corners`, which is curved for an open book or a bent
+   * sheet. When the result is `curved`, pass it to `dewarp` instead of calling `warp`.
+   */
+  traceOutline(image: ImageLike, corners: Quad, options: CurveOptions = {}): TracedOutline {
+    return this.#module.traceOutline(image, corners, options);
+  }
+
+  /** Cuts out a page with curved sides and flattens it, the squeezed text near a spine included. */
+  dewarp(image: ImageLike, outline: PageOutline, options: WarpOptions = {}): RgbaImage {
+    return this.#module.dewarp(image, outline, options);
+  }
+
   /** Applies a scan filter, typically to the output of `warp`. */
   enhance(image: ImageLike, mode: EnhanceMode = 'magic'): RgbaImage {
     return this.#module.enhance(image, mode);
   }
 
-  /** detect → warp → enhance in one call. Keeps the whole frame when nothing is detected. */
+  /** detect → warp (or `dewarp`) → enhance in one call. Keeps the whole frame when nothing is detected. */
   scan(image: ImageLike, options: ScanOptions = {}): ScanResult {
     if (!options.detection && options.detect?.segmenter) {
       // The cascade runs in JavaScript (the segmenter is another module): detect first, then let

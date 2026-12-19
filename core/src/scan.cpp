@@ -5,6 +5,23 @@
 namespace docscan
 {
 
+DewarpMode parseDewarpMode(const std::string& name)
+{
+    if (name == "off")
+    {
+        return DewarpMode::Off;
+    }
+    if (name == "auto")
+    {
+        return DewarpMode::Auto;
+    }
+    if (name == "always")
+    {
+        return DewarpMode::Always;
+    }
+    throw Error("dewarp mode must be one of 'off', 'auto', 'always'");
+}
+
 ScanResult scanDocument(const cv::Mat& image, const ScanOptions& options)
 {
     ScanResult result;
@@ -18,7 +35,27 @@ ScanResult scanDocument(const cv::Mat& image, const ScanOptions& options)
         warpOptions.aspectRatio = 0.0;
         result.detection.corners = fullFrameQuad(image.size());
     }
-    const cv::Mat page = warpDocument(image, result.detection.corners, warpOptions);
+    result.outline = straightOutline(result.detection.corners);
+    if (result.detection.found && options.dewarp != DewarpMode::Off)
+    {
+        const CurveResult traced = traceOutline(image, result.detection.corners, options.curve);
+        if (traced.curved || options.dewarp == DewarpMode::Always)
+        {
+            result.dewarped = true;
+            result.outline = traced.outline;
+        }
+    }
+    cv::Mat page;
+    if (result.dewarped)
+    {
+        DewarpOptions dewarpOptions;
+        static_cast<WarpOptions&>(dewarpOptions) = warpOptions;
+        page = dewarpDocument(image, result.outline, dewarpOptions);
+    }
+    else
+    {
+        page = warpDocument(image, result.detection.corners, warpOptions);
+    }
     result.image = enhanceDocument(page, options.enhance);
     return result;
 }

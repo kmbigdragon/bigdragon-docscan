@@ -9,6 +9,7 @@ FetchContent_MakeAvailable(googletest)
 
 add_executable(docscan_tests
     test_detect.cpp
+    test_dewarp.cpp
     test_enhance.cpp
     test_geometry.cpp
     test_warp.cpp)

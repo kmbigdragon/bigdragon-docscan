@@ -3,6 +3,8 @@ configure_file(include/docscan/version.hpp.in
 
 add_library(docscan_core STATIC
     src/detect.cpp
+    src/dewarp.cpp
+    src/dewarp_trace.cpp
     src/enhance.cpp
     src/geometry.cpp
     src/image_utils.cpp
