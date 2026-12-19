@@ -244,7 +244,8 @@ Cách chạy, chỉ số, kết quả và nhật ký thí nghiệm:
 [docs/EVALUATION.md](docs/EVALUATION.md).
 
 Nắn trang cong được đo trên ảnh sách chụp thật (Book100): MS-SSIM **0.443 → 0.530**, LD **18.1 → 15.3** so với nắn phối
-cảnh ([docs/DEWARP.md](docs/DEWARP.md)).
+cảnh. Với trang bị gập góc, `auto` cho kết quả **kém hơn** nắn phối cảnh; hãy dùng `dewarp: 'off'`
+([docs/DEWARP.md](docs/DEWARP.md)).
 
 ```bash
 npm run dataset:smartdoc15

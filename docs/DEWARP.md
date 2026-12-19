@@ -108,16 +108,20 @@ chính tesseract trên bản scan. Trong ngoặc vuông là khoảng tin cậy 9
 | --- | --- | --- | --- | --- | --- |
 | *80 ảnh test* (OCR: 45 trang tiếng Anh) | | | | | |
 | Homography (v1.0.3) | 0.451 | 17.63 | 0.634 | 0.541 | 0.516 |
+| Homography, góc đã tinh chỉnh | 0.473 | 15.24 | 0.608 | 0.554 | 0.523 |
 | Coons | **0.553** | **13.46** | **0.516** | 0.511 | 0.558 |
 | Mặt trụ | 0.537 | 15.05 | 0.574 | **0.478** | **0.572** |
 | **auto** | 0.536 | 15.07 | 0.575 | 0.484 | 0.570 |
 | *auto − homography* | +0.085 [0.063, 0.108] | −2.57 [−4.24, −1.08] | −0.059 [−0.107, −0.014] | −0.056 [−0.113, +0.002] | +0.053 [0.003, 0.107] |
+| *auto − homography góc tinh chỉnh* | +0.063 [0.047, 0.078] | −0.17 [−0.98, +0.60] | −0.033 [−0.058, −0.009] | −0.070 [−0.118, −0.022] | +0.047 [0.016, 0.077] |
 | *Cả 100 ảnh* (OCR: 57 trang) | | | | | |
 | Homography (v1.0.3) | 0.443 | 18.05 | 0.687 | 0.560 | 0.501 |
 | **auto** | 0.530 | 15.28 | 0.612 | 0.492 | 0.579 |
 
-- Trang được xác định là cong ở 63/100 ảnh. Phần còn lại chủ yếu là ảnh mà bước phát hiện chỉ nhận một trang hoặc một phần trang.
-- Một phần mức tăng đến từ việc tìm đủ hai trang và sửa góc, không chỉ từ việc nắn cong (xem hai dòng homography ở bảng Book3D).
+- Trang được xác định là cong ở 63/100 ảnh. Trong phần còn lại, 28 ảnh không lần được mép đủ tin cậy, 8 ảnh có độ cong dưới ngưỡng và
+  1 ảnh không tìm thấy trang.
+- Mức giảm LD chủ yếu đến từ việc sửa góc và tìm đủ hai trang. Phần do nắn cong là MS-SSIM, CER và tỉ lệ từ đọc đúng. Dòng "góc đã tinh chỉnh"
+  là phép đối chứng đo thêm sau khi đã có kết quả chính.
 - **Coons hay mặt trụ?** Trên ảnh thật, Coons tốt hơn ở MS-SSIM/LD/AD, mặt trụ tốt hơn ở CER; khi biết đúng mép, mặt trụ chính
   xác hơn hẳn. Mặt trụ được chọn làm mặc định trước khi chạy tập test và không đổi theo kết quả test.
 - Số đã công bố trên cả 100 ảnh (MS-SSIM / LD / AD, trích từ bài BookNet): ảnh gốc 0.28 / 39.63 / 0.96; DewarpNet 0.41 / 19.98 /
@@ -135,10 +139,37 @@ chính tesseract trên bản scan. Trong ngoặc vuông là khoảng tin cậy 9
 | **auto** | 0.365 | 25.95 | 0.999 |
 | *auto − homography* | +0.022 [0.015, 0.030] | −0.64 [−1.98, +0.71] | −0.021 [−0.081, +0.038] |
 
-Cải thiện ở đây nhỏ: chỉ MS-SSIM tăng có ý nghĩa. Một nửa số ảnh không được coi là cong vì không lần được mép rõ ràng.
+Cải thiện ở đây nhỏ: chỉ MS-SSIM tăng có ý nghĩa. 80 trong 170 ảnh không được coi là cong và vẫn dùng homography.
+
+**Các nhóm khác của WarpDoc (mỗi nhóm 170 ảnh) và UVDoc benchmark (50 ảnh)**, test, homography → auto. In đậm: khác biệt có ý nghĩa (khoảng
+tin cậy 95 % của hiệu theo cặp không chứa 0):
+
+| Nhóm | Coi là cong | MS-SSIM ↑ | LD ↓ | AD ↓ |
+| --- | --- | --- | --- | --- |
+| fold (gấp nếp) | 115 | **0.341 → 0.368** | 26.92 → 25.52 | 1.063 → 1.047 |
+| random (nhàu) | 99 | **0.304 → 0.331** | 28.78 → 28.09 | 1.135 → 1.149 |
+| perspective | 79 | 0.393 → 0.400 | 21.35 → 21.92 | 0.680 → 0.724 |
+| rotate | 59 | 0.410 → 0.412 | **19.63 → 21.11 (kém hơn)** | **0.491 → 0.542 (kém hơn)** |
+| incomplete (gập góc) | 112 | **0.349 → 0.359** | **26.21 → 30.00 (kém hơn)** | **0.925 → 1.101 (kém hơn)** |
+| UVDoc | 11 | 0.436 → 0.439 | 18.92 → 18.61 | 0.598 → 0.566 |
+
+`auto` **làm kém đi** ở hai nhóm. Với góc giấy bị gập, viền đi theo nếp gập xiên và mô hình hiểu chỗ gãy đó là giấy cong, nên kéo méo phần chữ
+vốn đang thẳng. Với nền cùng màu giấy, bước mở rộng vùng giấy có thể lan sang nền. Viền sai vẫn bám biên ảnh rõ nên `support` không báo.
+Thuật toán không được sửa theo các lỗi này, vì đây là tập test; sửa cần một tập dev mới có trang gập góc. Trên UVDoc, kết quả
+thấp hơn nhiều so với mạng UVDoc (công bố: MS-SSIM 0.785, AD 0.119).
 
 **Trang phẳng** (SmartDoc `test`, 994 frame): 9 frame (0.9 %) bị coi nhầm là cong, 7 trong số đó ở nền 5, nơi bước phát hiện phần lớn
 đã sai sẵn. Các frame khác cho ảnh giống hệt `dewarp: 'off'`. Nếu luôn ép dùng mặt trụ, sai số trung vị là 0.60 % thay vì 0.38 %.
+
+**Thời gian** (trung vị / p95, ms; 40 ảnh đầu của Book100, một luồng, i7-11800H, ảnh ra tối đa 2000 px). Native nhận ảnh gốc và có
+docscan-ml; wasm (Node 24) nhận ảnh đã thu về 2000 px, chỉ dùng bộ cổ điển:
+
+| | detect | traceOutline | warp | dewarp |
+| --- | --- | --- | --- | --- |
+| Native | 26 / 39 | 139 / 270 | 10 / 13 | 35 / 43 |
+| wasm | 49 / 61 | 236 / 483 | 40 / 58 | 51 / 69 |
+
+File wasm nén gzip tăng từ 693 KB (v1.0.3) lên 740 KB.
 
 ### 3.3. Đã thử và bỏ
 
@@ -158,6 +189,7 @@ OPENBLAS_NUM_THREADS=1 python scripts/eval/dewarp/evaluate.py run data/book100/s
 
 ## 4. Hạn chế
 
+- **Góc giấy bị gập** bị hiểu nhầm là mép cong, và trang ra méo hơn so với homography. Với trang như vậy hãy dùng `dewarp: 'off'`.
 - **Chỉ uốn theo một phương.** Giấy nhàu, gấp hoặc cong hai chiều nằm ngoài mô hình mặt trụ.
 - **Phụ thuộc mép giấy.** Nếu mép bị che, cùng màu nền, hoặc một trang chìm trong bóng tối, docscan không lần được viền và quay
   về homography. Người dùng có thể kéo 4 góc để lần lại.
